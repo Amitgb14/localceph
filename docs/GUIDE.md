@@ -58,6 +58,20 @@ have an RGW). For example:
 aws s3 mb s3://test --endpoint-url $AWS_ENDPOINT_URL
 ```
 
+**From other machines (S3):** by default S3 answers only on this machine
+(`127.0.0.1`). To open it to your network:
+
+```bash
+./localceph.sh config set rgw_bind=0.0.0.0
+./localceph.sh up                              # restarts S3 only, keeps your data
+sudo firewall-cmd --add-port=8080/tcp          # if a firewall blocks it
+```
+
+Then use `http://<this machine's IP>:8080` with the same keys. To close it
+again: `./localceph.sh config unset rgw_bind`, then `up`.
+
+> Anyone on the network who has the keys can use S3. Keep them private.
+
 ## 4. Stop, start, delete
 
 | You want to... | Run |

@@ -86,7 +86,7 @@ function SetupForm({ cfg, onSaved }: { cfg: ConfigShow; onSaved: (c: ConfigShow)
   const [sshSudo, setSshSudo] = useState(e.ssh_sudo || "auto")
   const [adv, setAdv] = useState<Record<string, string>>({
     pool_size: e.pool_size, public_network: cfg.values.public_network ?? "", cluster_network: e.cluster_network,
-    rgw_port: e.rgw_port, data_dir: e.data_dir, results_dir: e.results_dir,
+    rgw_port: e.rgw_port, rgw_bind: e.rgw_bind ?? "", data_dir: e.data_dir, results_dir: e.results_dir,
   })
   const [busy, setBusy] = useState<string | null>(null)
   const probes = useProbes()
@@ -332,6 +332,14 @@ function SetupForm({ cfg, onSaved }: { cfg: ConfigShow; onSaved: (c: ConfigShow)
             <div className="mt-4 grid gap-4 sm:grid-cols-2">
               <AdvField k="pool_size" label="Copies of the data (pool_size)" hint="auto: up to 3, one per host (or OSD on one machine)." adv={adv} setAdv={setAdv} />
               <AdvField k="rgw_port" label="First S3 port" hint="Each further RGW uses the next port." adv={adv} setAdv={setAdv} />
+              <Field label="S3 reachable from"
+                hint={adv.rgw_bind === "0.0.0.0"
+                  ? "Other machines can use S3 (open the port in the firewall if needed). Ceph itself stays local. Applied at the next start; S3 pauses a few seconds."
+                  : "Only where Ceph itself listens. Applied at the next start."}>
+                <Segmented label="S3 reachable from" value={adv.rgw_bind === "0.0.0.0" ? "net" : "local"}
+                  options={[{ id: "local", label: multi ? "Each host's address" : "This machine" }, { id: "net", label: "The network (0.0.0.0)" }]}
+                  onChange={(v) => setAdv({ ...adv, rgw_bind: v === "net" ? "0.0.0.0" : "" })} />
+              </Field>
               <AdvField k="public_network" label="Public network" hint="Optional, e.g. 192.168.1.0/24. Empty: the hosts' own addresses." adv={adv} setAdv={setAdv} locked={exists} mono />
               <AdvField k="cluster_network" label="Replication network" hint="Optional. A separate network for copying data between OSDs." adv={adv} setAdv={setAdv} locked={exists} mono />
               <AdvField k="data_dir" label="Data folder" hint="Where daemons keep their data on each host." adv={adv} setAdv={setAdv} locked={exists} mono />

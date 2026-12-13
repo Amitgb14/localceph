@@ -523,6 +523,7 @@ osd_size    = 10G               # size of each image file
 pool_size   = auto              # replicas; auto = number of OSDs, at most 3
 host_ip     = 127.0.0.1         # use a LAN IP to reach the cluster from elsewhere
 rgw_port    = 8080
+rgw_bind    = 0.0.0.0           # S3 only: reachable from the network (default: host_ip)
 pools       = rbd:rbd, data     # created on up; name or name:application
 ```
 
@@ -562,6 +563,12 @@ networking, and carry the label `localceph=1`.
 | MON a, b, c, … | 3300, 3301, … (msgr2) and 6789, 6790, … (msgr1) |
 | MGR, OSD | 6800–7300, chosen by Ceph |
 | RGW 0, 1, … | 8080, 8081, … |
+
+Everything listens on `host_ip` (127.0.0.1 by default: this machine only).
+To let other machines use S3 while the rest of Ceph stays local, set
+`rgw_bind = 0.0.0.0` and run `up` again; it recreates the RGW containers
+(S3 pauses a few seconds, no data is lost). Open the port in the firewall
+if needed, e.g. `sudo firewall-cmd --add-port=8080/tcp`.
 
 ## Limitations (0.0.1)
 

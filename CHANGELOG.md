@@ -12,6 +12,8 @@ First release.
   running, or took.
 - Stops with a clear message on macOS or bash older than 4.3 (it used to
   fail with "umbrella: unbound variable").
+- **`rgw_bind`**: `rgw_bind = 0.0.0.0` makes S3 reachable from the network
+  while Ceph itself stays on `host_ip`; also on the web UI's Setup page.
 - `up` refuses to start a second single-host cluster on a machine that
   already runs one (it used to join the first one's containers).
 - **Profiles** (dev, benchmark, production) and a pre-flight `check`.

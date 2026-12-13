@@ -146,7 +146,7 @@ run() {
 
 KNOWN_KEYS=(mon mgr osd rgw version image runtime data_dir osd_devices osd_size
             osd_memory_target pool_size host_ip public_network mon_port mon_v1_port
-            rgw_port s3_user pools bench_mode osd_db_devices osd_cpus ceph_options
+            rgw_port rgw_bind s3_user pools bench_mode osd_db_devices osd_cpus ceph_options
             results_dir warp_image profile layout hosts per_host ssh_user ssh_sudo
             ssh_command cluster_network
             node_name node_mon_map node_fsid node_image node_hosts node_domains node_peers)
@@ -166,7 +166,7 @@ set_defaults() {
   C_osd_devices='' C_osd_size=10G C_osd_memory_target=''
   C_pool_size=auto
   C_host_ip=127.0.0.1 C_public_network=''
-  C_mon_port=3300 C_mon_v1_port=6789 C_rgw_port=8080
+  C_mon_port=3300 C_mon_v1_port=6789 C_rgw_port=8080 C_rgw_bind=''
   C_s3_user=localceph
   C_pools=''
   C_bench_mode=false C_osd_db_devices='' C_osd_cpus='' C_ceph_options=''
@@ -551,8 +551,12 @@ random_str() { # random_str <length> <tr-charset>
 new_uuid() { cat /proc/sys/kernel/random/uuid; }
 
 # port_in_use <port> [ip]: is something listening on ip:port (or on all addresses)?
-port_in_use() {
+port_in_use() { # <port> [ip]; ip 0.0.0.0: in use on any address
   local ip=${2:-$C_host_ip}
+  if [[ $ip == 0.0.0.0 ]]; then
+    ss -Hltn 2>/dev/null | awk '{print $4}' | grep -qE ":$1\$"
+    return
+  fi
   ss -Hltn 2>/dev/null | awk '{print $4}' |
     grep -qxE "($ip|0\.0\.0\.0|\*|\[::\]|\[::ffff:$ip\]):$1"
 }
@@ -619,6 +623,13 @@ check_inputs() {
     fi
   fi
   ((OSD_SIZE_BYTES >= 1073741824)) || die "osd_size must be at least 1G (got $C_osd_size)."
+  if [[ -n $C_rgw_bind ]]; then
+    [[ $C_rgw_bind =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] ||
+      usage_err "rgw_bind must be an IPv4 address, or 0.0.0.0 for every address (got '$C_rgw_bind')."
+    if ((MULTI)) || [[ -n $NODE ]]; then
+      [[ $C_rgw_bind == 0.0.0.0 ]] || usage_err "With several hosts, rgw_bind can only be 0.0.0.0 (each RGW listens on its own host's address otherwise)."
+    fi
+  fi
 }
 
 check_devices() {
@@ -673,7 +684,7 @@ check_ports() {
   for ((i = 0; i < C_rgw; i++)); do
     [[ $(container_state "rgw.$i") == running ]] && continue
     p=$((C_rgw_port + i))
-    port_in_use "$p" && die "Port $p (for rgw.$i) is in use by another process." "stop it, or set rgw_port in the config"
+    port_in_use "$p" "$(rgw_listen_ip)" && die "Port $p (for rgw.$i) is in use by another process." "stop it, or set rgw_port in the config"
   done
   true
 }
@@ -792,6 +803,15 @@ run_host_checks() {
   else
     chk FAIL "address" "$C_host_ip is not an address of this machine" "check host_ip / hosts"
   fi
+  if ((C_rgw > 0)) && [[ -n $C_rgw_bind && $C_rgw_bind != "$C_host_ip" ]]; then
+    if [[ $C_rgw_bind == 0.0.0.0 ]]; then
+      chk PASS "S3 address" "every address of this machine (reachable from the network)"
+    elif [[ $C_rgw_bind == 127.* ]] || ip -o addr show 2>/dev/null | grep -q " inet $C_rgw_bind/"; then
+      chk PASS "S3 address" "$C_rgw_bind"
+    else
+      chk FAIL "S3 address" "$C_rgw_bind is not an address of this machine" "check rgw_bind (0.0.0.0 means every address)"
+    fi
+  fi
 
   # Ports.
   local busy=() n p1 p2 i p
@@ -803,7 +823,7 @@ run_host_checks() {
   for ((i = 0; i < C_rgw; i++)); do
     [[ $(container_state "rgw.$(rgw_id "$i")") == running ]] && continue
     p=$((C_rgw_port + i))
-    port_in_use "$p" && busy+=("$p (rgw.$(rgw_id "$i"))")
+    port_in_use "$p" "$(rgw_listen_ip)" && busy+=("$p (rgw.$(rgw_id "$i"))")
   done
   if ((${#busy[@]})); then
     chk FAIL "ports" "in use: ${busy[*]}" "stop what uses them, or change mon_port / mon_v1_port / rgw_port"
@@ -1176,12 +1196,24 @@ create_rgw() { # <index>
       -o "/var/lib/ceph/radosgw/ceph-rgw.$r/keyring"
     touch "$dir/done"
   fi
+  # The listen address is fixed when the container is made: if rgw_bind
+  # changed, make it again (RGW keeps no data of its own).
+  local want="endpoint=$(rgw_listen_ip):$((C_rgw_port + i))" c
+  c=$(cname "rgw.$r")
+  if [[ $(container_state "rgw.$r") != absent ]] &&
+     ! rt inspect -f '{{range .Args}}{{.}} {{end}}' "$c" 2>/dev/null | grep -qF -- "$want"; then
+    log "rgw.$r: listen address changed to ${want#endpoint=}, recreating its container"
+    run rt rm -f "$c"
+  fi
   start_daemon "rgw.$r" rgw radosgw -n "client.rgw.$r" \
     --keyring "/var/lib/ceph/radosgw/ceph-rgw.$r/keyring" \
-    --rgw-frontends "beast endpoint=$C_host_ip:$((C_rgw_port + i))"
+    --rgw-frontends "beast $want"
 }
 
-rgw_ready() { curl -fsS -o /dev/null --max-time 5 "http://${2:-$C_host_ip}:$1/"; } # <port> [ip]
+# Where RGW listens (rgw_bind, else host_ip), and an address to reach it at.
+rgw_listen_ip() { echo "${C_rgw_bind:-$C_host_ip}"; }
+rgw_reach_ip() { local b=${C_rgw_bind:-$C_host_ip}; [[ $b == 0.0.0.0 ]] && b=$C_host_ip; echo "$b"; }
+rgw_ready() { curl -fsS -o /dev/null --max-time 5 "http://${2:-$(rgw_reach_ip)}:$1/"; } # <port> [ip]
 
 ensure_s3_user() {
   [[ -n $(state_get s3_access_key) ]] && return 0
@@ -1437,7 +1469,7 @@ write_info() {
     echo "# source this file: . $f"
     echo "export CEPH_CONF=$DATA_DIR/etc/ceph.conf"
     echo "export CEPH_KEYRING=$DATA_DIR/etc/ceph.client.admin.keyring"
-    local ep="http://$C_host_ip:$C_rgw_port"
+    local ep="http://$(rgw_reach_ip):$C_rgw_port"
     ((MULTI)) && ep=$(rgw_endpoints | head -n 1)
     if [[ -n $ak ]] && { ((MULTI)) || [[ -n $(our_containers rgw) ]]; } && [[ -n $ep ]]; then
       echo "export AWS_ACCESS_KEY_ID=$ak"
@@ -1463,13 +1495,18 @@ print_info() {
   else
     local i
     n=$(our_containers rgw | count_lines)
-    for ((i = 0; i < n; i++)); do eps+=("http://$C_host_ip:$((C_rgw_port + i))"); done
+    for ((i = 0; i < n; i++)); do eps+=("http://$(rgw_reach_ip):$((C_rgw_port + i))"); done
   fi
   if ((${#eps[@]} > 0)) && [[ -n $ak ]]; then
     local e
     for e in "${eps[@]}"; do
       printf '  %-12s: %s\n' "S3 endpoint" "$e"
     done
+    if [[ $C_rgw_bind == 0.0.0.0 ]]; then
+      local lan
+      lan=$(hostname -I 2>/dev/null | awk '{print $1}')
+      printf '  %-12s: %s\n' "From network" "S3 listens on every address${lan:+ (e.g. http://$lan:$C_rgw_port)}; open the port in the firewall if needed"
+    fi
     printf '  %-12s: %s\n' "Access key" "$ak"
     printf '  %-12s: %s\n' "Secret key" "$sk"
   fi
@@ -1499,7 +1536,7 @@ json_info_members() {
     while read -r c; do [[ -n $c ]] && rgws+=("$(json_str "$c")"); done < <(rgw_endpoints)
   else
     for c in $(our_containers rgw); do
-      rgws+=("$(json_str "http://$C_host_ip:$((C_rgw_port + ${c##*.}))")")
+      rgws+=("$(json_str "http://$(rgw_reach_ip):$((C_rgw_port + ${c##*.}))")")
     done
   fi
   printf '"version":%s,"fsid":%s,"image":%s,"data_dir":%s,' \
@@ -2078,7 +2115,7 @@ node_conf() { # <index>
   if [[ -n ${NODE_OVR[$name.data_dir]:-} ]]; then echo "data_dir = ${NODE_OVR[$name.data_dir]}"
   elif ((DATA_DIR_EXPLICIT)); then echo "data_dir = $C_data_dir"; fi
   for k in runtime osd_size osd_memory_target pool_size public_network cluster_network \
-           mon_port mon_v1_port rgw_port s3_user ceph_options pools; do
+           mon_port mon_v1_port rgw_port rgw_bind s3_user ceph_options pools; do
     local var=C_$k
     echo "$k = ${!var}"
   done
@@ -3161,7 +3198,7 @@ rgw_hosts() {
   local c hosts=()
   for c in $(our_containers rgw); do
     [[ $(container_state "${c#"$PREFIX"-}") == running ]] || continue
-    hosts+=("$C_host_ip:$((C_rgw_port + ${c##*.}))")
+    hosts+=("$(rgw_reach_ip):$((C_rgw_port + ${c##*.}))")
   done
   (IFS=,; echo "${hosts[*]}")
 }
@@ -4201,6 +4238,11 @@ mon_port = 3300
 mon_v1_port = 6789
 rgw_port = 8080
 
+# Where S3 (RGW) listens. Empty: host_ip, like the rest of Ceph. 0.0.0.0:
+# every address of the machine, so other machines can use S3 while Ceph
+# itself stays on host_ip. Takes effect at the next 'up'.
+# rgw_bind = 0.0.0.0
+
 # S3 user created when RGW is enabled.
 s3_user = localceph
 
@@ -4432,7 +4474,7 @@ cmd_add_host() {
 # (~/.config/localceph/localceph.conf). The old file is kept as .bak, and
 # a change that leaves the config unreadable is undone.
 CONFIG_EDITABLE=(mon mgr osd rgw version profile osd_devices osd_db_devices osd_size osd_memory_target
-                 pool_size public_network cluster_network host_ip rgw_port mon_port mon_v1_port
+                 pool_size public_network cluster_network host_ip rgw_port rgw_bind mon_port mon_v1_port
                  data_dir results_dir hosts per_host ssh_user ssh_sudo ssh_command s3_user pools
                  ceph_options osd_cpus runtime image warp_image layout)
 
