@@ -1,0 +1,14 @@
+# Web UI build output and dependencies (the release tarball carries ui/dist)
+ui/node_modules/
+ui/dist/
+__pycache__/
+*.pyc
+
+# Release builds (./release.sh)
+release/
+
+# Local runs: results, logs, your own config
+localceph-results/
+*.log
+localceph.conf
+*.bak

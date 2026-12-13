@@ -1,0 +1,571 @@
+# localceph
+
+A disposable Ceph cluster on one machine, in one command.
+
+```bash
+MON=3 OSD=3 RGW=1 ./localceph.sh up
+```
+
+For **development, QA and benchmarking**. **Not for production**: use
+[cephadm](https://docs.ceph.com/en/latest/cephadm/) for that.
+
+Every daemon runs in its own container from the official `quay.io/ceph/ceph`
+image. Nothing Ceph-related is installed on the host. All you need is podman
+(or docker).
+
+## Install
+
+Download the release tarball (it holds the script and the prebuilt web UI),
+then run the script from the folder:
+
+```bash
+tar xzf localceph-0.0.1.tar.gz
+cd localceph-0.0.1
+./localceph.sh version
+```
+
+From a git checkout, the command line works as is; the web UI must be built
+once (Node 20+): `cd ui && npm ci && npm run build`. `./release.sh` builds the
+tarball into `release/`.
+
+## Quick start
+
+```bash
+./localceph.sh up                      # 1 MON, 1 MGR, 1 OSD (10G image file)
+MON=3 OSD=3 RGW=1 ./localceph.sh up    # 3 MONs, 3 OSDs, S3 on :8080
+./localceph.sh ceph -s                 # any ceph command
+. ~/.local/share/localceph/env         # sets AWS_* and CEPH_CONF for clients
+./localceph.sh down                    # stop, keep data
+./localceph.sh purge                   # delete everything
+```
+
+Example output:
+
+```
+[1/6] Checking system                   ok  podman (rootless), ceph:v21.2.0
+[2/6] Starting monitors (3)             ok  quorum: a,b,c
+[3/6] Starting manager (1)              ok  active: mgr.a
+[4/6] Creating OSDs (3)                 ok  osd.0 file:10G, osd.1 file:10G, osd.2 file:10G
+[5/6] Starting RGW (1)                  ok  port 8080
+[6/6] Waiting for health                ok  HEALTH_OK
+
+✔ Ceph cluster is ready (HEALTH_OK)
+  S3 endpoint : http://127.0.0.1:8080
+  Access key  : ...
+  Secret key  : ...
+```
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `check` | Pre-flight check for the current profile, without changing anything. Exit 7 if it fails. |
+| `up` | Check, then create the cluster or start it again. Safe to rerun. Higher counts add daemons. |
+| `down` | Stop all daemons and keep the data (`noout` is set while down). |
+| `status [--json]` | Show daemons, `ceph -s` and endpoints. The exit code reflects health. |
+| `info [--json]` | Show endpoints and S3 keys. |
+| `wait [--timeout N]` | Wait until `HEALTH_OK` (default 300s). |
+| `ceph <args>` | Run a ceph command, e.g. `./localceph.sh ceph osd tree`. |
+| `shell` | Open a shell with the ceph tools (`ceph`, `rados`, `rbd`, `radosgw-admin`). |
+| `logs <daemon>` | Show a daemon's log, e.g. `./localceph.sh logs osd.0 -f`. |
+| `stop` / `kill` / `start` / `restart <daemon>` | Failure testing (see below). |
+| `collect [-o FILE]` | Bundle status, logs and config for a bug report, with secrets removed. |
+| `purge [--yes]` | Delete the cluster, its data, and erase any disks it used. |
+| `add-host <name>=<addr> [--osd N ...]` | Several hosts: add the host to `hosts` in the config, then `up`. `--check-only` checks it without changing anything. |
+| `remove-host <name> [--yes]` | Several hosts: move a host's data to the others, remove and wipe it, and take it out of `hosts`. |
+| `ui [--port N]` | Web UI on this machine, reached through an SSH tunnel (see [Web UI](#web-ui)). |
+| `init` | Write a commented `localceph.conf` in the current directory. |
+| `profiles` | List profiles and layouts. |
+
+`up` options:
+- `--profile dev|benchmark|production` chooses how strict the checks and settings are.
+- `--layout NAME|FILE` uses a built-in layout or a config file.
+- `--ignore-checks` goes ahead when a pre-flight check fails.
+- `--wait-healthy` makes `up` exit 5 unless the cluster reaches `HEALTH_OK` within `--timeout N` (default 300).
+
+## Profiles
+
+A profile says what the cluster is for. It decides which pre-flight checks
+must pass and which Ceph settings localceph changes.
+
+```bash
+./localceph.sh check --profile benchmark   # what would block a benchmark run?
+./localceph.sh up --profile production     # or PROFILE=production, or profile = in the config
+```
+
+| Profile | For | Checks | Ceph settings |
+|---|---|---|---|
+| `dev` (default) | Development, QA | Problems are warnings | Relaxed: pool deletes allowed, size-1 pools, low-disk and PG warnings eased |
+| `benchmark` | Performance runs | Image-file OSDs, `DEBUG`, too few failure domains **fail** | Pool size and pool deletes only |
+| `production` | A balanced, realistic cluster | Also needs ≥3 hosts, an odd number ≥3 of MONs, MGRs | Ceph defaults; nothing relaxed (pool size 3) |
+
+`./localceph.sh check` lists every check with a fix for each problem:
+container runtime, tools, image, address, ports, disks, OSD storage, disk
+space, memory (`osd_memory_target` per OSD), clock sync and firewall (on
+multi-host), CPU governor (benchmark), and the layout (MON count, MGRs,
+pool size against failure domains). `up` runs the same checks first and
+stops with exit 7 if one fails, unless you add `--ignore-checks`.
+
+`bench_mode = true` in an older config means `profile = benchmark`.
+
+## Layouts
+
+A layout says which daemons to run.
+
+```bash
+./localceph.sh up --layout s3           # or LAYOUT=s3 ./localceph.sh up
+./localceph.sh up --layout ./ci.conf    # any config file works as a layout
+```
+
+| Layout | Cluster |
+|---|---|
+| `minimal` | 1 MON, 1 MGR, 1 OSD |
+| `s3` | 1 MON, 1 MGR, 3 OSDs, 1 RGW |
+| `rbd` | 1 MON, 1 MGR, 3 OSDs, pool `rbd` (initialised for RBD) |
+| `ha` | 3 MONs, 2 MGRs (active + standby), 3 OSDs |
+| `full` | 3 MONs, 2 MGRs, 3 OSDs, 2 RGWs, pool `rbd` |
+
+`OSD=5 ./localceph.sh up --layout ha` gives the `ha` cluster with 5 OSDs.
+(The old `--profile s3` still works, with a note that it is now a layout.)
+
+## Several hosts
+
+Run localceph on one machine (the controller), and it sets up the others
+over SSH. For example, 3 machines with a MON, MGR, 4 OSDs and an RGW each:
+
+```ini
+# localceph.conf on the controller
+profile  = benchmark
+hosts    = node1=192.168.1.11, node2=192.168.1.12, node3=192.168.1.13
+per_host = mon=1 mgr=1 osd=4 rgw=1
+osd_devices = /dev/nvme0n1, /dev/nvme1n1, /dev/nvme2n1, /dev/nvme3n1
+node3.osd_devices = /dev/sdb, /dev/sdc, /dev/sdd, /dev/sde   # a host that differs
+ssh_user = root                 # or a user with passwordless sudo
+cluster_network = 10.0.0.0/24   # optional: replication on a separate network
+```
+
+```bash
+./localceph.sh check     # SSH, sudo, and every host's checks, prefixed with the host
+./localceph.sh up        # 3 MONs in quorum, OSDs grouped by host in CRUSH
+./localceph.sh status    # daemons per host, then ceph -s
+```
+
+- **What each host needs:** podman or docker, bash, and SSH from the
+  controller with a key (`ssh-copy-id`; the host key must already be
+  known). As a non-root user, `sudo -n` must work (`ssh_sudo = auto|true|false`).
+  The controller needs only bash and ssh, and can be one of the hosts.
+- **What happens:** localceph copies itself and a per-host config to
+  `~/.localceph/` on each host, and runs each step on every host in parallel.
+  Daemons are named after the host: `mon.node1`, `mgr.node1`, `rgw.node1.0`.
+- **Data placement:** pools default to 3 copies (fewer if fewer hosts have
+  OSDs), and CRUSH keeps each copy on a different host.
+- **Commands:** every command works across hosts except `shell` and
+  `status --json`. Failure testing and `collect` are described in their
+  sections below.
+- **Per-host settings:** `<host>.osd_devices`, `.osd_db_devices`,
+  `.osd_cpus`, `.data_dir`, `.mon`, `.mgr`, `.osd`, `.rgw`.
+- **Changing hosts:** see the next section.
+
+### Adding and removing hosts
+
+**Add a host:** either let localceph edit the config:
+
+```bash
+./localceph.sh add-host node4=192.168.1.14 --osd 4 --check-only   # check it, change nothing
+./localceph.sh add-host node4=192.168.1.14 --osd 4                # add to hosts, then up
+```
+
+or add it to `hosts` yourself (or raise its counts, e.g. `node1.osd = 6`), then:
+
+```bash
+./localceph.sh check     # the new host is marked "new host"
+./localceph.sh up        # copies the keys to it, starts its MON, MGR, OSDs and RGWs
+```
+
+`add-host` options: `--mon 0|1`, `--mgr 0|1`, `--osd N`, `--rgw N`,
+`--devices LIST`. They become `node4.osd = 4` lines in the config. The
+previous config is kept as `<config>.bak`.
+
+Its MON joins the running quorum, and its OSDs go under their own host in
+CRUSH. Ceph then moves data onto them in the background (`status` shows the
+progress). With `pool_size = auto`, pools follow the number of hosts with
+OSDs, up to 3 copies: going from 2 such hosts to 3 raises every pool to 3.
+
+**Remove a host:**
+
+```bash
+./localceph.sh remove-host node3          # asks first; --yes to skip
+```
+
+1. Its OSDs are marked out, and the command waits until all their data has
+   moved to the other hosts and every PG is `active+clean` (default timeout
+   3600s; `--timeout`). If it times out, run it again to keep waiting.
+2. Its MON leaves the monitor map before it stops, so quorum never depends on
+   it. Its OSDs, CRUSH entry, and MGR and RGW keys are deleted.
+3. The host is wiped like `purge` would: containers, data, and any
+   `osd_devices` it used.
+4. The other hosts get the new `ceph.conf`, and the host leaves `hosts` in the
+   config file (the previous one is kept as `<config>.bak`). If you deleted it
+   from `hosts` yourself first, that works too.
+
+A **host that is down** (machine dead, no SSH) can still be removed: Ceph
+rebuilds its copies from the other hosts, then the host is removed from the
+cluster. Wiping it is skipped, and the command prints how to wipe it once it
+is back.
+
+`remove-host` refuses when:
+
+- the host runs the only MON. Add a MON elsewhere and run `up` first.
+- too few hosts would be left for the copies. With `pool_size = auto`,
+  pools are lowered instead (3 hosts to 2 means 2 copies), and the
+  confirmation says so. With a fixed `pool_size`, add a host first, or use
+  `FORCE=1` to leave the data degraded.
+
+**What else to know:**
+
+- While `hosts` in the config differs from the cluster, other commands warn
+  and keep using the cluster's own list of hosts. `up` applies additions;
+  a host missing from `hosts` must go through `remove-host`.
+- Fewer daemons on a host is not supported: remove the host, then add it back.
+- A host cannot change its address. Hosts written without a name are named
+  by position (`node1`, `node2`, ...), so removing one renames the rest:
+  write `hosts` as `name=address`.
+- `purge` also wipes hosts that are in the cluster but no longer in `hosts`.
+
+## Web UI
+
+A browser UI for everything above: health, hosts (add, remove), daemons
+(kill, stop, start a daemon or a whole host), benchmarks and their results,
+logs, and the live output of every command it runs.
+
+```bash
+./localceph.sh ui                 # on the controller (the machine with the config)
+```
+
+It listens on `127.0.0.1:8090` only and prints what to do next:
+
+```
+From your computer, open a tunnel:
+  ssh -N -L 8090:127.0.0.1:8090 you@192.168.1.10
+then open:
+  http://localhost:8090/?token=...
+```
+
+- **Access** is through the SSH tunnel only: nothing listens on the network.
+  The link's token signs the browser in once (a cookie after that). A new
+  `ui` run makes a new token, so old links stop working.
+- **What it runs** is `localceph.sh` itself, with the same config, one
+  command at a time. A command keeps running if you close the page; Cancel
+  stops it the way Ctrl-C would (benchmarks clean up their pool first).
+- **Needs** `python3` on the controller (standard library only). The release
+  tarball has the page prebuilt in `ui/dist`: keep the `ui/` folder next to
+  `localceph.sh`. From a git checkout, or to change the UI:
+  `cd ui && npm ci && npm run build` (Node 20+).
+- **Keep it running** after you log out: `nohup ./localceph.sh ui > ui.log 2>&1 &`
+  (the link is in `ui.log`).
+- `--port N` picks another port; use the same number in the tunnel.
+- **Benchmarks** page: under Results, pick a tool and a metric (throughput,
+  IOPS, average or p99 latency). "By test" compares up to 5 runs side by
+  side; "over time" shows every run of that tool. It warns when the compared
+  runs used different settings. Results stay visible after a purge.
+- **Setup** page: choose the release, profile, one machine or several (hosts,
+  addresses, OSDs per host), image files or disks, and networks; then Save,
+  Check, or Create cluster. It writes the config file through
+  `localceph.sh config set`, which refuses values that would not load.
+
+With several machines, Setup checks each host as you type its address: can
+this machine log in with a key, does sudo work without a password, how many
+CPUs, how much memory, which disks are free. "Set up access" asks for the
+host's password once and installs this machine's SSH key there (and, if you
+tick it, passwordless sudo); the password is not saved. Free disks can then be
+picked per host. The same from the command line:
+
+```bash
+./localceph.sh probe 192.168.1.11                 # login, sudo, CPUs, memory, disks
+./localceph.sh ssh-setup 192.168.1.11 --user root # asks the password once
+./localceph.sh ssh-setup 192.168.1.12 --user ceph --sudo   # also passwordless sudo
+```
+
+Without the UI, the same edits from the command line:
+
+```bash
+./localceph.sh config                      # show the config file
+./localceph.sh config set osd=3 rgw=1      # creates ~/.config/localceph/localceph.conf if needed
+./localceph.sh config set hosts="node1=10.0.0.11, node2=10.0.0.12" per_host="mon=1 mgr=1 osd=4 rgw=1"
+./localceph.sh config set node2.osd=6      # one host differs
+./localceph.sh config unset rgw            # back to the default
+```
+
+## QA and CI
+
+### Exit codes
+
+| Code | Meaning |
+|---|---|
+| 0 | Success / `HEALTH_OK` |
+| 1 | Something failed |
+| 2 | Bad command line or setting |
+| 3 | Cluster is up but `HEALTH_WARN` |
+| 4 | Cluster is up but `HEALTH_ERR` |
+| 5 | Timed out waiting |
+| 6 | No cluster, or no monitor running |
+| 7 | Pre-flight check failed (`check`, or `up` without `--ignore-checks`) |
+
+`status`, `status --json` and `wait` use the health codes, so a CI step can
+simply be `./localceph.sh wait --timeout 120`.
+
+### Failure testing
+
+The daemon can be `osd.1`, `mon.b`, `mgr.a`, `rgw.0`, a type (`osd` means all
+OSDs), or `all`.
+
+```bash
+./localceph.sh kill osd.1 --wait     # SIGKILL; --wait until Ceph marks it down
+./localceph.sh status; echo $?       # 3: HEALTH_WARN, degraded
+./localceph.sh start osd.1           # waits until osd.1 is back up
+./localceph.sh wait --timeout 120    # 0 once recovered
+
+./localceph.sh kill mon.b            # quorum survives with a,c
+./localceph.sh kill mgr.a --wait     # about 30s (mgr grace), then the standby takes over
+./localceph.sh restart rgw           # restart every RGW, wait until they answer
+```
+
+`start` and `restart` wait by default (`--no-wait` to skip). `stop` and `kill`
+wait only with `--wait`. `--timeout N` defaults to 120s, and `--signal SIG`
+sends another signal instead of KILL.
+
+On several hosts, daemons are named after their host (`mon.node2`,
+`mgr.node2`, `rgw.node2.0`; OSDs keep their number), and `host:<name>` means
+every daemon on that host, all at once:
+
+```bash
+./localceph.sh kill host:node2 --wait     # a machine "loses power": quorum stays on node1+node3
+./localceph.sh status; echo $?            # 3: "1 host (2 osds) down"
+./localceph.sh bench rados --force --clients node1,node3   # performance while degraded
+./localceph.sh start host:node2           # waits until each daemon is back
+./localceph.sh logs osd.3 --tail 50       # fetched from whichever host runs osd.3
+```
+
+A benchmark with `--force` on an unhealthy cluster says so in its caveats.
+
+### JSON
+
+```bash
+./localceph.sh status --json | jq -r .health
+./localceph.sh info --json   | jq -r '.s3.access_key, .s3_endpoints[0]'
+```
+
+`status --json` returns `health`, `daemons` (name, type, state), `fsid`,
+`image`, `mon_host`, `s3_endpoints`, `s3` (user and keys), and `ceph` (the
+full `ceph status -f json`).
+
+### Non-interactive use
+
+`purge` fails with exit code 2 instead of prompting when there is no terminal.
+Use `purge --yes`.
+
+### Bug reports
+
+`./localceph.sh collect` writes `localceph-collect-<time>.tar.gz` with:
+- `ceph report`, status, OSD, PG and pool details, and the config dump
+- every daemon's log and container details
+- host details
+- `ceph.conf` and the localceph log
+
+All cephx keys and S3 credentials are replaced with `<redacted>`.
+
+On several hosts, the bundle has `cluster/` (the Ceph outputs, once) and
+`hosts/<name>/` for each host (its daemon logs, machine details, node config
+and log). Each host removes secrets before sending, and the controller removes
+them again using every key the cluster knows. A host that does not answer is
+listed as `hosts/<name>.MISSING` instead of failing the whole bundle.
+
+## Benchmarking
+
+```bash
+./localceph.sh bench rados                        # 4M object write, seq read, rand read (60s each)
+./localceph.sh bench rbd --io-size 4K --io-pattern rand --io-type write
+./localceph.sh bench fio --rw randread --bs 4k --iodepth 32 --time 60
+./localceph.sh bench s3 --op mixed --obj-size 4MiB --concurrent 32   # needs RGW >= 1
+./localceph.sh bench rados --fresh --yes          # rebuild the cluster first
+./localceph.sh bench fio --versions squid,tentacle,umbrella --yes   # compare releases
+./localceph.sh bench results                      # every saved result
+```
+
+| Benchmark | Tool | Notes |
+|---|---|---|
+| `rados` | `rados bench` (in the Ceph image) | `--type write\|seq\|rand\|all`, `--block-size`, `--threads`, `--time` |
+| `rbd` | `rbd bench` (in the Ceph image) | `--io-type`, `--io-pattern`, `--io-size`, `--io-total`, `--threads` |
+| `fio` | fio with the `rbd` engine | An image with fio from the distribution repositories is built once. `--job FILE` runs your own job, with `${POOL}` and `${RBDNAME}`. |
+| `s3` | [warp](https://github.com/minio/warp) (`minio/warp` image, pinned to v1.3.1) | `--op put\|get\|mixed\|delete\|list\|stat`, `--obj-size`, `--concurrent`, `--objects`, `--time`. Load is spread over every running RGW. One result row per operation (mixed: PUT, GET, STAT, DELETE). |
+
+`./localceph.sh bench --help` lists every option.
+
+How the benchmarks run:
+- **Pool:** each run uses a fresh pool, `localceph-bench`, with a fixed
+  `--pg-num` (default 32) and the autoscaler off. The pool is deleted
+  afterwards, even when the run fails; `--keep` leaves it.
+- **No client cache:** librbd's writeback cache is turned off for `rbd` and
+  `fio`, so writes are acknowledged by the OSDs and not by client memory.
+  With the cache on, `rbd bench` showed about 38 times more write IOPS on the
+  same cluster.
+- **Pre-filled reads:** read tests write the whole image first, so reads hit
+  real data and not empty space.
+- **S3 bucket:** `bench s3` uses the bucket `localceph-bench` and removes it
+  afterwards. The S3 keys are passed to warp as environment variables, not
+  on the command line. Latency (avg, p99) comes from warp's whole-run report.
+- **Healthy cluster only:** a run refuses to start unless the cluster is
+  `HEALTH_OK`. `--force` overrides this.
+
+### Benchmarks on several hosts
+
+With `hosts` set, every host is a client and all of them start each test
+at the same moment, so the cluster gets more load than one machine can send:
+
+```bash
+./localceph.sh bench rados                    # every host writes, then reads its own objects
+./localceph.sh bench fio --rw randread        # one RBD image per client, pre-filled first
+./localceph.sh bench s3 --concurrent 16       # warp: one client per host, 16 requests each
+./localceph.sh bench rbd --clients node1,node2   # only these hosts as clients
+```
+
+- **Totals** add up the clients' MiB/s and IOPS. Average latency is weighted
+  by IOPS, and p99 is the worst client's. The numbers for each client are
+  printed too, and kept in `clients.tsv`.
+- **S3** uses warp's distributed mode: a warp client on each host (port 7761,
+  which the `benchmark` profile's firewall check includes), driven by a
+  coordinator on the first client host. warp merges the results itself and
+  reports throughput per RGW and per client.
+- **Results** go to `<time>-<tool>-<release>-<N>clients/`, with each client's
+  raw output and `host.txt` under `clients/<host>/`.
+- **Interrupting** (Ctrl-C) stops the clients and removes the benchmark pool.
+- `--fresh`, `--versions` and `--job` are single-host only for now.
+- Clients that also run OSDs share CPU and network with them; the caveats say so.
+
+### Results
+
+Each run is saved in `results_dir` (default `./localceph-results`):
+
+```
+localceph-results/
+├── summary.tsv                       # one line per test, every run: easy to diff or plot
+└── 20261207-222028-rados-umbrella/
+    ├── command.txt                   # exact command, to repeat it
+    ├── summary.tsv                   # this run's results
+    ├── rados-write.txt …             # raw tool output (fio: fio.json/fio.txt; s3: warp.txt, warp.json, warp.json.zst)
+    ├── warnings.txt                  # caveats below
+    ├── host.txt                      # CPU, governor, memory, disks, filesystem
+    └── cluster/                      # versions, osd tree/df/metadata, pool detail, config dump, ceph.conf
+```
+
+`summary.tsv` columns: batch, time, label, release, tool, test, params,
+MiB_s, IOPS, avg_lat_ms, p99_lat_ms, osds, backing (file/disk/mixed),
+pool_size, dir. `--label TEXT` tags a run, for example `--label shards-8`.
+
+### Caveats are printed with every result
+
+- **Image-file OSDs** measure the host filesystem, not a disk.
+- **Single host:** replication traffic never crosses a real network.
+- **Pool size above 1 on image files:** every replica goes to the same filesystem.
+- **Debug logging is on.**
+- **CPU governor is not `performance`.**
+
+### Settings for benchmarking
+
+```ini
+profile        = benchmark               # refuse image-file OSDs and DEBUG
+osd_devices    = /dev/nvme1n1, /dev/nvme2n1, /dev/nvme3n1
+osd_db_devices = /dev/nvme0n1p1, /dev/nvme0n1p2, -    # optional DB/WAL per OSD; '-' = none
+osd_cpus       = 0-3, 4-7, 8-11          # pin each OSD's container to CPUs
+osd_memory_target = 4G
+ceph_options   = osd_op_num_shards=8, bluestore_cache_autotune=false
+results_dir    = ./localceph-results
+warp_image     = docker.io/minio/warp:v1.3.1   # S3 benchmark tool
+```
+
+- **Root:** disks, DB devices and `osd_cpus` need root. Rootless podman cannot
+  pin CPUs unless the cgroup `cpuset` controller is delegated to your user.
+- **When settings apply:** `ceph_options` is written to `ceph.conf [global]`,
+  so restart the daemons to apply it (`./localceph.sh restart all`).
+  `osd_cpus` applies when an OSD container is created (`purge`, then `up`).
+- **Small image files:** with the `dev` profile, when OSDs are image files,
+  `bluestore_bluefs_warn_ratio` is raised to 0.25. BlueStore's database
+  (about 750M) is over the default 6% on a 10G file, and would otherwise
+  leave the cluster in `HEALTH_WARN`.
+
+## Configuration
+
+Settings are applied in this order, each overriding the one before:
+
+1. Built-in defaults
+2. The profile's defaults (`production` sets pool size 3)
+3. The first config file found: `$CONFIG`, `./localceph.conf`,
+   `~/.config/localceph/localceph.conf`, `/etc/localceph/localceph.conf`
+4. A layout (`--layout` or `LAYOUT=`)
+5. Environment variables: `MON`, `MGR`, `OSD`, `RGW`, `VERSION`, `IMAGE`,
+   `RUNTIME`, `DATA_DIR`
+
+Run `./localceph.sh init` to get a config file with every setting explained.
+The main ones are:
+
+```ini
+version     = umbrella          # umbrella (v21), tentacle (v20), squid (v19)
+osd_devices = /dev/sdb, /dev/sdc   # empty = image files in data_dir
+osd_size    = 10G               # size of each image file
+pool_size   = auto              # replicas; auto = number of OSDs, at most 3
+host_ip     = 127.0.0.1         # use a LAN IP to reach the cluster from elsewhere
+rgw_port    = 8080
+pools       = rbd:rbd, data     # created on up; name or name:application
+```
+
+Other environment variables: `FORCE=1` erases disks that have data and skips
+the prompt, and `DEBUG=osd,rgw` (or `all`) turns on verbose daemon logs.
+
+## OSD storage
+
+- **Image files** (default): BlueStore uses a sparse file in
+  `data_dir/osd/ceph-N/block`. No root is needed. Good for development and QA.
+  Not suitable for benchmarking, because you measure the host filesystem.
+- **Disks**: list them in `osd_devices`, one per OSD in order. Needs root
+  (`sudo`). A disk that has a filesystem, partitions or other signatures is
+  refused unless `FORCE=1` is set. If there are more OSDs than disks, the
+  extra OSDs use image files.
+
+## Where things live
+
+Rootless: `~/.local/share/localceph`. As root: `/var/lib/localceph`.
+
+```
+etc/ceph.conf, etc/ceph.client.admin.keyring   # client config
+mon/ mgr/ osd/ rgw/                            # daemon data
+env                                            # source it for client env vars
+cluster-info.txt                               # endpoints and keys
+localceph.log                                  # detailed log of every run
+state                                          # fsid, image, S3 keys
+```
+
+Containers are named `localceph-<daemon>` (e.g. `localceph-osd.0`), use host
+networking, and carry the label `localceph=1`.
+
+## Ports
+
+| Daemon | Port |
+|---|---|
+| MON a, b, c, … | 3300, 3301, … (msgr2) and 6789, 6790, … (msgr1) |
+| MGR, OSD | 6800–7300, chosen by Ceph |
+| RGW 0, 1, … | 8080, 8081, … |
+
+## Limitations (0.0.1)
+
+- One single-host cluster per user, because its container names are not
+  namespaced yet. (Containers of a multi-host cluster carry the host name.)
+- On one host you can add daemons, but not remove them. Use `purge` and then
+  `up`. On several hosts, `remove-host` removes a whole host.
+- No upgrades between releases. Use `purge` and then `up` with the new `VERSION`.
+- Several hosts: tested with simulated hosts on one machine (loopback
+  addresses), not yet across real machines.
+- Web UI: "Set up access" (`ssh-setup`) not yet tested with a real password
+  on a real remote host.
+- Tested with rootless podman on Rocky Linux 10, with Ceph Umbrella v21.2.0
+  and Tentacle v20.2.5. Not yet tested: docker, real disks (`osd_devices`,
+  `osd_db_devices`), `osd_cpus` as root, and Squid.
