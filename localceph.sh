@@ -4256,7 +4256,7 @@ Tools:
   shell           Open a shell with the ceph tools
   logs <daemon>   Show a daemon's log, e.g. '$0 logs osd.0 -f'
   collect [-o FILE]  Bundle status, logs and config for a bug report
-  ui [--port N]   Web UI on 127.0.0.1 (default 8090); prints the SSH tunnel to use
+  ui [--port N]   Web UI (beta) on 127.0.0.1 (default 8090); prints the SSH tunnel to use
   config [show]   Show the config file; 'config set osd=3 rgw=1', 'config unset rgw'
   probe ADDR      Can this machine log in to ADDR (key, sudo)? Lists its disks
   ssh-setup ADDR  Install this machine's SSH key on ADDR (asks the password once);
@@ -4735,7 +4735,7 @@ cmd_ui() {
   user=$(id -un)
   host=$(hostname -I 2>/dev/null | awk '{print $1}')
   [[ -n $host ]] || host=$(hostname)
-  printf '%slocalceph web UI%s on 127.0.0.1:%s (this machine only)\n\n' "$C_BLD" "$C_RST" "$port"
+  printf '%slocalceph web UI (beta)%s on 127.0.0.1:%s (this machine only)\n\n' "$C_BLD" "$C_RST" "$port"
   echo "From your computer, open a tunnel:"
   echo "  ssh -N -L $port:127.0.0.1:$port $user@$host"
   echo "then open:"

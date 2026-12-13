@@ -84,7 +84,13 @@ export function AppSidebar({ onSearch, badges = {}, connected = true }: {
 }
 
 /** Lowercase name, a muted middle-dot suffix: "acme·studio". */
-export const Wordmark = () => <>localceph<span className="text-muted-foreground">·ui</span></>
+export const Wordmark = () => (
+  <>
+    localceph<span className="text-muted-foreground">·ui</span>
+    <span className="ml-1.5 rounded border px-1 py-px align-middle font-mono text-[10px] font-normal tracking-wide text-muted-foreground uppercase"
+      title="The web UI is in beta: the command line is the stable way to use localceph">beta</span>
+  </>
+)
 
 function IconButton({ label, onClick, bordered, children }: { label: string; onClick: () => void; bordered?: boolean; children: React.ReactNode }) {
   return (

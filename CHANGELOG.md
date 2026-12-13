@@ -23,5 +23,5 @@ First release.
 - **Host access**: `probe` (login, sudo, CPUs, memory, disks) and
   `ssh-setup` (installs your SSH key, optional passwordless sudo).
 - **License**: Apache-2.0.
-- **Web UI** (`ui`): Overview, Setup, Hosts, Daemons, Benchmarks (with
+- **Web UI (beta)** (`ui`): Overview, Setup, Hosts, Daemons, Benchmarks (with
   charts), Logs and Activity, on 127.0.0.1 through an SSH tunnel.

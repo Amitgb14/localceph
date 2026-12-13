@@ -232,7 +232,11 @@ is back.
   write `hosts` as `name=address`.
 - `purge` also wipes hosts that are in the cluster but no longer in `hosts`.
 
-## Web UI
+## Web UI (beta)
+
+The web UI is in **beta**: it covers the same commands, but it is newer and
+less tested than the command line, which stays the stable way to use
+localceph. Please report what breaks.
 
 A browser UI for everything above: health, hosts (add, remove), daemons
 (kill, stop, start a daemon or a whole host), benchmarks and their results,
