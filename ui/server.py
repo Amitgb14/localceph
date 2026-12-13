@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """localceph web UI server.
 
 Serves the built UI (dist/) and a small JSON API that runs localceph.sh.

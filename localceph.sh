@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # localceph.sh - a disposable Ceph cluster on one machine, in one command.
 #
 # For development, QA and benchmarking. NOT FOR PRODUCTION (use cephadm).

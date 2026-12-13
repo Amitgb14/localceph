@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: Apache-2.0
 # Builds release/localceph-<version>.tar.gz: the script, the docs and the
 # prebuilt web UI, so users need neither Node nor npm.
 set -Eeuo pipefail
@@ -19,7 +20,7 @@ name=localceph-$v
 out=release/$name
 rm -rf "$out" "$out.tar.gz"
 mkdir -p "$out/ui"
-cp localceph.sh README.md CHANGELOG.md "$out/"
+cp localceph.sh README.md CHANGELOG.md LICENSE "$out/"
 cp ui/server.py "$out/ui/"
 cp -r ui/dist "$out/ui/dist"
 tar -C release --owner=0 --group=0 -czf "$out.tar.gz" "$name"

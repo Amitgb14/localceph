@@ -569,3 +569,7 @@ networking, and carry the label `localceph=1`.
 - Tested with rootless podman on Rocky Linux 10, with Ceph Umbrella v21.2.0
   and Tentacle v20.2.5. Not yet tested: docker, real disks (`osd_devices`,
   `osd_db_devices`), `osd_cpus` as root, and Squid.
+
+## License
+
+Apache License 2.0. See [LICENSE](LICENSE).
