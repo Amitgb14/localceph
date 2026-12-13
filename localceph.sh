@@ -3366,9 +3366,10 @@ cmd_bench() {
 
   if [[ $tool == s3 ]]; then
     # RGW keeps objects in its own pools, created with the default size.
-    BENCH_SIZE=$(ceph_cmd osd pool get default.rgw.buckets.data size -f json 2>/dev/null |
+    # The data pool appears only with the first object: until then, use the default.
+    BENCH_SIZE=$({ ceph_cmd osd pool get default.rgw.buckets.data size -f json 2>/dev/null || true; } |
       sed -n 's/.*"size": *\([0-9]*\).*/\1/p')
-    [[ -n $BENCH_SIZE ]] || BENCH_SIZE=$(ceph_cmd config get mon osd_pool_default_size 2>/dev/null)
+    [[ -n $BENCH_SIZE ]] || BENCH_SIZE=$(ceph_cmd config get mon osd_pool_default_size 2>/dev/null || true)
     bench_s3_cleanup
     printf 'S3 bucket %s on %s OSDs (%s), pool size %s\n' "$BENCH_BUCKET" "$BENCH_OSDS" "$BENCH_BACKING" "$BENCH_SIZE"
   else
