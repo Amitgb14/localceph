@@ -39,17 +39,17 @@ MON=3 OSD=3 RGW=1 ./localceph.sh up    # 3 MONs, 3 OSDs, S3 on :8080
 ./localceph.sh purge                   # delete everything
 ```
 
-Example output:
+Example output (each step shows how long it took, and the last line the total):
 
 ```
-[1/6] Checking system                   ok  podman (rootless), ceph:v21.2.0
-[2/6] Starting monitors (3)             ok  quorum: a,b,c
-[3/6] Starting manager (1)              ok  active: mgr.a
-[4/6] Creating OSDs (3)                 ok  osd.0 file:10G, osd.1 file:10G, osd.2 file:10G
-[5/6] Starting RGW (1)                  ok  port 8080
-[6/6] Waiting for health                ok  HEALTH_OK
+[1/6] Checking system                   ok   0.1s  podman (rootless), ceph:v21.2.0
+[2/6] Starting monitors (3)             ok   4.2s  quorum: a,b,c
+[3/6] Starting manager (1)              ok   1.0s  active: mgr.a
+[4/6] Creating OSDs (3)                 ok    21s  osd.0 file:10G, osd.1 file:10G, osd.2 file:10G
+[5/6] Starting RGW (1)                  ok   6.3s  port 8080
+[6/6] Waiting for health                ok    14s  HEALTH_OK
 
-✔ Ceph cluster is ready (HEALTH_OK)
+✔ Ceph cluster is ready (HEALTH_OK) in 47s
   S3 endpoint : http://127.0.0.1:8080
   Access key  : ...
   Secret key  : ...

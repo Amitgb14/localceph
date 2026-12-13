@@ -21,3 +21,15 @@ export function ago(t: number | null | undefined) {
   if (x < 86400) return `${Math.round(x / 3600)}h ago`
   return `${Math.round(x / 86400)}d ago`
 }
+
+/** Seconds → "0.4s", "12s", "1m 05s", "1h 02m" (as localceph.sh prints them). */
+export function duration(sec: number) {
+  if (sec < 10) return `${Math.max(0, sec).toFixed(1)}s`
+  const s = Math.round(sec)
+  if (s < 60) return `${s}s`
+  if (s < 3600) return `${Math.floor(s / 60)}m ${String(s % 60).padStart(2, "0")}s`
+  return `${Math.floor(s / 3600)}h ${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}m`
+}
+
+/** How long a command ran, or has been running. */
+export const took = (j: { started: number; ended: number | null }) => duration((j.ended ?? Date.now() / 1000) - j.started)

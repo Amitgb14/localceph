@@ -44,6 +44,8 @@ EX_PREFLIGHT=7   # pre-flight check failed
 LOG=/dev/null
 STEP=0
 STEPS=0
+STEP_T0=0
+UP_T0=0
 IN_STEP=0
 
 log()  { printf '%s %s\n' "$(date '+%F %T')" "$*" >>"$LOG" 2>/dev/null || true; }
@@ -71,21 +73,38 @@ die() {
 }
 usage_err() { DIE_CODE=$EX_USAGE die "$@"; }
 
+# Microseconds since the epoch (EPOCHREALTIME; its decimal mark follows the locale).
+now_us() { local t=${EPOCHREALTIME:-$SECONDS.000000}; NOW_US=${t//[.,]/}; NOW_US=$((10#$NOW_US)); }
+# fmt_dur MICROSECONDS -> 0.4s, 12s, 1m 05s, 1h 02m
+fmt_dur() {
+  local us=$1 s=$(($1 / 1000000))
+  if ((s < 10)); then printf '%d.%ds' "$s" $((us / 100000 % 10))
+  elif ((s < 60)); then printf '%ds' "$s"
+  elif ((s < 3600)); then printf '%dm %02ds' $((s / 60)) $((s % 60))
+  else printf '%dh %02dm' $((s / 3600)) $((s % 3600 / 60))
+  fi
+}
+# Time since $1 (from now_us), formatted.
+since() { now_us; fmt_dur $((NOW_US - $1)); }
+
 step() {
   STEP=$((STEP + 1))
   IN_STEP=1
+  now_us; STEP_T0=$NOW_US
   printf '[%d/%d] %-34s' "$STEP" "$STEPS" "$1 "
   log "=== step $STEP/$STEPS: $1"
 }
 step_ok() {
   IN_STEP=0
-  printf '%sok%s  %s\n' "$C_GRN" "$C_RST" "${1:-}"
+  local d; d=$(since "$STEP_T0")
+  printf '%sok%s %s%6s%s  %s\n' "$C_GRN" "$C_RST" "$C_DIM" "$d" "$C_RST" "${1:-}"
+  log "step done in $d"
   flush_warnings
 }
 end_step_fail() {
   if ((IN_STEP)); then
     IN_STEP=0
-    printf '%sfailed%s\n' "$C_RED" "$C_RST"
+    printf '%sfailed%s after %s\n' "$C_RED" "$C_RST" "$(since "$STEP_T0")"
     flush_warnings
   fi
 }
@@ -405,6 +424,18 @@ list_containers() {
     awk -v node="${NODE:-}" '(node == "" && ($2 == "" || $2 == "local")) || (node != "" && $2 == node) {print $1}' | sort
 }
 our_containers() { list_containers all "${1:-}"; }
+
+# Container names are not namespaced per data directory, so a second
+# single-host cluster would reuse (and join) the first one's containers.
+other_cluster_check() {
+  local mine other
+  mine=$(state_get fsid)
+  other=$(rt ps -a --filter label=localceph=1 --format '{{index .Labels "localceph.fsid"}} {{index .Labels "localceph.node"}}' 2>/dev/null |
+    awk -v f="$mine" '($2 == "" || $2 == "local") && $1 != f {print $1; exit}')
+  [[ -z $other ]] && return
+  die "Another localceph cluster (fsid $other) already has containers on this machine; its data is not in $DATA_DIR." \
+    "use that cluster's DATA_DIR (default ~/.local/share/localceph), or stop it first: DATA_DIR=<its folder> $0 purge"
+}
 running_mon() { list_containers running mon | head -n 1; }
 
 # ceph [args...] / radosgw-admin, run inside a running monitor container.
@@ -1238,7 +1269,9 @@ keep_existing_counts() {
 }
 
 cmd_up() {
+  now_us; UP_T0=$NOW_US
   [[ $(state_get fsid) ]] && FRESH=0 || FRESH=1
+  other_cluster_check
   check_inputs
   ((FRESH)) || keep_existing_counts
   mapfile -t DEVICES < <(osd_devices)
@@ -1368,11 +1401,13 @@ cmd_up() {
   step_ok "$h"
 
   write_info
+  local took; took=$(since "$UP_T0")
+  log "up finished in $took: $h"
   echo
   if [[ $h == HEALTH_OK* ]]; then
-    printf '%s✔ Ceph cluster is ready (HEALTH_OK)%s\n' "$C_GRN$C_BLD" "$C_RST"
+    printf '%s✔ Ceph cluster is ready (HEALTH_OK) in %s%s\n' "$C_GRN$C_BLD" "$took" "$C_RST"
   else
-    printf '%s⚠ Ceph cluster is up but not healthy yet:%s\n' "$C_YLW$C_BLD" "$C_RST"
+    printf '%s⚠ Ceph cluster is up after %s but not healthy yet:%s\n' "$C_YLW$C_BLD" "$took" "$C_RST"
     ceph_cmd health detail 2>/dev/null | sed 's/^/  /' | head -n 20 || true
   fi
   echo
@@ -2294,6 +2329,7 @@ cmd_check_multi() {
 }
 
 cmd_up_multi() {
+  now_us; UP_T0=$NOW_US
   HOSTS_MODE=up
   multi_setup
   check_inputs
@@ -2421,10 +2457,12 @@ cmd_up_multi() {
     ((${#GROWN[@]})) && added+=("daemons on ${GROWN[*]}")
     info "Added ${added[0]}${added[1]:+ and ${added[1]}}. Ceph now moves data onto the new OSDs in the background ('$0 status' shows progress)."
   fi
+  local took; took=$(since "$UP_T0")
+  log "up finished in $took: $h"
   if [[ $h == HEALTH_OK ]]; then
-    printf '%s✔ Ceph cluster is ready on %s hosts (HEALTH_OK)%s\n' "$C_GRN$C_BLD" "${#HOST_NAMES[@]}" "$C_RST"
+    printf '%s✔ Ceph cluster is ready on %s hosts (HEALTH_OK) in %s%s\n' "$C_GRN$C_BLD" "${#HOST_NAMES[@]}" "$took" "$C_RST"
   else
-    printf '%s⚠ Ceph cluster is up but not healthy yet:%s\n' "$C_YLW$C_BLD" "$C_RST"
+    printf '%s⚠ Ceph cluster is up after %s but not healthy yet:%s\n' "$C_YLW$C_BLD" "$took" "$C_RST"
     mon_run ceph health detail 2>/dev/null | head -n 20 | sed 's/^/  /' || true
   fi
   echo

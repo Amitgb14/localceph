@@ -7,6 +7,7 @@ import { jobOutcome, useCluster } from "@/components/cluster/provider"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { api } from "@/lib/api"
+import { took } from "@/lib/format"
 import type { JobOutput } from "@/lib/types"
 
 /** The output of one command, live while it runs. */
@@ -68,6 +69,11 @@ function JobView({ id }: { id: string }) {
         <div className="flex flex-wrap items-center gap-2 pr-8">
           <SheetTitle>{job?.title ?? "Command"}</SheetTitle>
           {job && <StatusBadge outcome={jobOutcome(job.state)} exitCode={job.exit_code} size="sm" />}
+          {job && (
+            <span className="font-mono text-xs text-muted-foreground tabular-nums" aria-live="off">
+              {live ? `running for ${took(job)}` : `took ${took(job)}`}
+            </span>
+          )}
         </div>
         <SheetDescription className="font-mono text-xs break-all">{job?.command ?? id}</SheetDescription>
         <div className="flex gap-2">

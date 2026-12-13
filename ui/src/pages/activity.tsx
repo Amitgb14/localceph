@@ -6,13 +6,8 @@ import { StatusBadge } from "@/components/common/status-badge"
 import { jobOutcome, useCluster } from "@/components/cluster/provider"
 import { ColumnHeader } from "@/components/data-table/column-header"
 import { DataTable } from "@/components/data-table/data-table"
-import { ago, fmtTime } from "@/lib/format"
+import { ago, fmtTime, took } from "@/lib/format"
 import type { Job } from "@/lib/types"
-
-const took = (j: Job) => {
-  const s = Math.round((j.ended ?? Date.now() / 1000) - j.started)
-  return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`
-}
 
 const columns: ColumnDef<Job, unknown>[] = [
   { accessorKey: "title", header: ({ column }) => <ColumnHeader column={column} title="Command" />,

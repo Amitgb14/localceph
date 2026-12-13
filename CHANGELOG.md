@@ -7,6 +7,11 @@ First release.
 - **Cluster**: `up`, `down`, `purge`, `status`, `info`, `wait`, `ceph`,
   `shell`, `logs`. MON, MGR, OSD and RGW in rootless podman (or docker) from
   `quay.io/ceph/ceph`. Ceph Umbrella v21 by default.
+- **Timing**: `up` shows how long each step took and the total time to
+  create the cluster; the web UI shows how long each command has been
+  running, or took.
+- `up` refuses to start a second single-host cluster on a machine that
+  already runs one (it used to join the first one's containers).
 - **Profiles** (dev, benchmark, production) and a pre-flight `check`.
 - **Several hosts** over SSH from one controller; `add-host` and
   `remove-host`.
