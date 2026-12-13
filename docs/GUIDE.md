@@ -4,7 +4,9 @@ localceph gives you a working Ceph cluster in one command, for testing and
 benchmarking. It is **not for production**.
 
 Everything runs in containers. You need a **Linux** machine with **bash 4.3
-or newer** and **podman** (or docker), nothing else. It does not run on macOS.
+or newer** and **podman** (or docker), nothing else.
+
+On a Mac? See [Using a Mac](#11-using-a-mac) at the end.
 
 This guide covers the everyday tasks. The [README](../README.md) has every
 option.
@@ -175,3 +177,81 @@ grep token= ui.log        # the link
 | Need help from someone | `./localceph.sh collect` makes one file with all the logs |
 
 Start over at any time with `./localceph.sh purge`, then `./localceph.sh up`.
+
+## 11. Using a Mac
+
+localceph does not run on macOS itself: Ceph needs a Linux kernel. Pick one
+of these two ways.
+
+### Way 1: a Linux server, your Mac as the screen (easiest)
+
+Run localceph on a Linux machine, and use it from your Mac.
+
+**Commands:** log in to the server from the Mac's Terminal, then use
+localceph as usual:
+
+```bash
+ssh you@server
+cd localceph
+./localceph.sh up
+```
+
+**Web UI:** on the server, start it:
+
+```bash
+nohup ./localceph.sh ui > ui.log 2>&1 &
+grep token= ui.log        # the link
+```
+
+Then on the Mac, open a tunnel in one Terminal window and leave it open:
+
+```bash
+ssh -N -L 8090:127.0.0.1:8090 you@server
+```
+
+and open the link in your browser: `http://localhost:8090/?token=...`
+
+### Way 2: a Linux VM on your Mac
+
+> Not yet tested on a real Mac. Please report what goes wrong.
+
+This uses [Lima](https://lima-vm.io), a free tool that runs a Linux VM.
+
+**Step 1: install Lima and start a Fedora VM** (4 CPUs, 8 GB memory, 50 GB disk):
+
+```bash
+brew install lima
+limactl start --name=localceph --cpus=4 --memory=8 --disk=50 template://fedora
+```
+
+**Step 2: open a shell in the VM**, and install podman:
+
+```bash
+limactl shell localceph
+sudo dnf install -y podman
+```
+
+**Step 3: copy localceph into the VM.** Your Mac's home folder is visible in
+the VM (read-only), so copy it from there:
+
+```bash
+cp -r /Users/$USER/localceph ~/localceph
+cd ~/localceph
+./localceph.sh up
+```
+
+(If the folder is somewhere else on your Mac, use that path.)
+
+**Step 4: use it from the Mac.** Lima forwards the VM's ports to your Mac,
+so S3 is at `http://127.0.0.1:8080` and the web UI needs no tunnel. Start
+it in the VM with `./localceph.sh ui`, then open the link it prints in your
+Mac's browser.
+
+**Stop the VM** when you're done (the cluster's data is kept):
+
+```bash
+limactl stop localceph
+```
+
+Next time: `limactl start localceph`, `limactl shell localceph`, then
+`cd ~/localceph && ./localceph.sh up`.
