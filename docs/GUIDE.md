@@ -79,6 +79,32 @@ Instead of typing `MON=3 OSD=3 ...` every time, save them:
 
 Then just run `./localceph.sh up`.
 
+### Choose the Ceph release
+
+| Release | Version | |
+|---|---|---|
+| `umbrella` | v21.2.0 | the default |
+| `tentacle` | v20.2.5 | |
+| `squid` | v19.2.7 | not tested with localceph yet |
+
+`up` downloads the release you pick; there's no separate pull step. A
+running cluster can't change release, so **delete it first**. For example,
+to switch to Squid:
+
+```bash
+./localceph.sh purge                       # deletes the cluster and its data
+./localceph.sh config set version=squid    # remember Squid from now on
+./localceph.sh up                          # downloads Squid and starts it
+```
+
+- **Just once**, without saving it: `VERSION=squid ./localceph.sh up`
+- **Download ahead**, while your cluster keeps running:
+  `podman pull quay.io/ceph/ceph:v19.2.7`
+- **Your benchmark results are kept**: they're not part of the cluster.
+- **Compare releases** in one go (rebuilds the cluster for each):
+  `./localceph.sh bench rados --versions tentacle,squid --label compare`
+- **In the web UI**: purge first, then pick the release on the Setup page.
+
 ## 6. Several machines
 
 Pick one machine to run localceph from (the *controller*). It sets up the
