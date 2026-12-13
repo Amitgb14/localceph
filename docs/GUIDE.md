@@ -3,8 +3,8 @@
 localceph gives you a working Ceph cluster in one command, for testing and
 benchmarking. It is **not for production**.
 
-Everything runs in containers. You need **podman** (or docker) and **bash**,
-nothing else.
+Everything runs in containers. You need a **Linux** machine with **bash 4.3
+or newer** and **podman** (or docker), nothing else. It does not run on macOS.
 
 This guide covers the everyday tasks. The [README](../README.md) has every
 option.

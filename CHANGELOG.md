@@ -10,6 +10,8 @@ First release.
 - **Timing**: `up` shows how long each step took and the total time to
   create the cluster; the web UI shows how long each command has been
   running, or took.
+- Stops with a clear message on macOS or bash older than 4.3 (it used to
+  fail with "umbrella: unbound variable").
 - `up` refuses to start a second single-host cluster on a machine that
   already runs one (it used to join the first one's containers).
 - **Profiles** (dev, benchmark, production) and a pre-flight `check`.

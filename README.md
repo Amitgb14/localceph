@@ -12,8 +12,9 @@ For **development, QA and benchmarking**. **Not for production**: use
 [cephadm](https://docs.ceph.com/en/latest/cephadm/) for that.
 
 Every daemon runs in its own container from the official `quay.io/ceph/ceph`
-image. Nothing Ceph-related is installed on the host. All you need is podman
-(or docker).
+image. Nothing Ceph-related is installed on the host. All you need is
+**Linux**, **bash 4.3 or newer** and podman (or docker). macOS is not
+supported: its bash is 3.2, and the containers need Linux host networking.
 
 ## Install
 

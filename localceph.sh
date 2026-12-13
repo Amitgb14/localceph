@@ -12,6 +12,18 @@
 # installed on the host.
 set -Eeuo pipefail
 
+# Checked first, in syntax old shells understand: bash 3.2 (macOS) would
+# otherwise stop at the first associative array with a puzzling error.
+if [ "$(uname -s)" != Linux ]; then
+  printf '✘ localceph runs on Linux only (this is %s).\n  Fix: run it on a Linux machine or VM; it can still manage other Linux hosts over SSH from there.\n' "$(uname -s)" >&2
+  exit 1
+fi
+if [ -z "${BASH_VERSINFO:-}" ] || [ "${BASH_VERSINFO[0]}" -lt 4 ] ||
+   { [ "${BASH_VERSINFO[0]}" -eq 4 ] && [ "${BASH_VERSINFO[1]}" -lt 3 ]; }; then
+  printf '✘ localceph needs bash 4.3 or newer (this is %s).\n  Fix: install a newer bash, then run: bash %s\n' "${BASH_VERSION:-not bash}" "$0" >&2
+  exit 1
+fi
+
 LOCALCEPH_VERSION=0.0.1
 PREFIX=localceph
 CEPH_REPO=quay.io/ceph/ceph
