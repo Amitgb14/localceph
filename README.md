@@ -6,6 +6,8 @@ A disposable Ceph cluster on one machine, in one command.
 MON=3 OSD=3 RGW=1 ./localceph.sh up
 ```
 
+New here? Start with the short [guide](docs/GUIDE.md).
+
 For **development, QA and benchmarking**. **Not for production**: use
 [cephadm](https://docs.ceph.com/en/latest/cephadm/) for that.
 

@@ -21,6 +21,7 @@ out=release/$name
 rm -rf "$out" "$out.tar.gz"
 mkdir -p "$out/ui"
 cp localceph.sh README.md CHANGELOG.md LICENSE "$out/"
+mkdir -p "$out/docs" && cp docs/GUIDE.md "$out/docs/"
 cp ui/server.py "$out/ui/"
 cp -r ui/dist "$out/ui/dist"
 tar -C release --owner=0 --group=0 -czf "$out.tar.gz" "$name"
