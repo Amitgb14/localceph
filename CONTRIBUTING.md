@@ -1,0 +1,102 @@
+# Contributing to localceph
+
+Thanks for helping! Bug reports, fixes, docs and ideas are all welcome.
+
+## Reporting a bug
+
+[Open a bug report](https://github.com/Amitgb14/localceph/issues/new?template=bug_report.yml).
+The form asks for what we need. Most useful of all:
+
+- **The command you ran**, and its full output.
+- **Versions**: `./localceph.sh version`, `bash --version`, `podman --version`
+  (or docker), and your Linux distribution.
+- **A bug bundle**: `./localceph.sh collect` writes one `.tar.gz` file with
+  status, logs and config from every host. Keys and S3 credentials are
+  removed from it, but have a look before you attach it.
+
+Never paste S3 keys, keyrings or `ui` sign-in links into an issue.
+
+## Suggesting a feature
+
+Open an issue first and describe what you want to do and why. A short
+discussion before the code saves everyone time.
+
+## Development setup
+
+```bash
+git clone https://github.com/Amitgb14/localceph.git
+cd localceph
+./localceph.sh up         # the script runs straight from the checkout
+```
+
+You need Linux, bash 4.3+, and rootless podman (or docker). For the web UI,
+also Node 20+ and python3.
+
+### The script
+
+Everything is in one bash file, `localceph.sh`. Find a command's code by
+searching for `cmd_<name>`, for example `cmd_up` or `cmd_bench`.
+
+### The web UI
+
+The UI is React + Vite + Tailwind in `ui/`; `ui/server.py` serves it and
+runs `localceph.sh` for it (python standard library only).
+
+```bash
+cd ui && npm ci
+../localceph.sh ui --port 8000                     # terminal 1: the API server
+API_URL=http://127.0.0.1:8000 npm run dev          # terminal 2: the UI, live reloading
+```
+
+Open the link from terminal 1 once (`http://localhost:8000/?token=...`) to sign
+in, then work on `http://localhost:5173`.
+
+## Testing your change
+
+There is no automated test suite yet, so please test by hand and say how in
+your pull request:
+
+- **Script**: `bash -n localceph.sh`, then run what you changed against a
+  real cluster: at least `up`, `status`, and `purge`; for benchmarks, a short
+  run (`--time 10`). For error paths, check the message and the exit code.
+- **Several hosts**: if you change multi-host code, say whether you tested
+  on real machines or with simulated hosts on one machine.
+- **Web UI**: `npm run build` must pass with no errors. Check the page in
+  dark **and** light, and at phone width (375px), and add screenshots.
+
+Only one cluster can exist on a machine at a time (even a stopped one), so
+`purge` yours before testing a fresh `up`, or test on another machine.
+
+## Style
+
+**Bash**
+
+- The script runs with `set -Eeuo pipefail`: guard commands that may fail
+  on purpose (`|| true`).
+- Errors say what went wrong and how to fix it:
+  `die "Port 8080 is in use." "stop it, or set rgw_port in the config"`.
+- Keep exit codes stable: scripts and CI depend on them (see `--help`).
+- Never print or log secrets (keys, keyrings, passwords, UI tokens).
+
+**Web UI**
+
+- Use the existing components and colour tokens; no raw colours.
+- Unknown values show as `—`, never `0`.
+- Every status has an icon and a word, never colour alone.
+
+**Text**
+
+Write messages and docs in short, plain sentences, for someone who has never
+used Ceph.
+
+## Pull requests
+
+- One change per pull request.
+- Update the README, `docs/GUIDE.md` and `CHANGELOG.md` when behaviour
+  changes.
+- Describe what you changed, why, and how you tested it.
+
+## License
+
+By contributing, you agree that your contributions are licensed under the
+[Apache License 2.0](LICENSE), like the rest of the project.

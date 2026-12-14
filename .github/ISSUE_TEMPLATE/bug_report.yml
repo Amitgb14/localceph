@@ -1,0 +1,94 @@
+name: Bug report
+description: Something in localceph doesn't work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! Please **don't paste S3 keys, keyrings or web UI sign-in links** here.
+
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
+
+  - type: textarea
+    id: command
+    attributes:
+      label: Command and output
+      description: The exact command you ran, and its full output (or the last part of it).
+      render: shell
+      placeholder: |
+        $ MON=3 OSD=3 RGW=1 ./localceph.sh up
+        [1/6] Pre-flight checks (dev)           ok   0.2s  ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: If it takes more than one command, list them.
+      placeholder: |
+        1. ./localceph.sh up
+        2. ./localceph.sh bench s3 --time 10
+        3. ...
+
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where does it happen?
+      options:
+        - Command line, one machine
+        - Command line, several machines
+        - Web UI
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: localceph version
+      description: Output of `./localceph.sh version`
+      placeholder: localceph.sh 0.0.1
+    validations:
+      required: true
+
+  - type: dropdown
+    id: release
+    attributes:
+      label: Ceph release
+      options:
+        - umbrella (v21, default)
+        - tentacle (v20)
+        - squid (v19)
+        - other image
+    validations:
+      required: true
+
+  - type: textarea
+    id: env
+    attributes:
+      label: Environment
+      description: Your Linux distribution, `bash --version` (first line), and `podman --version` (or docker). For several machines, the same for each, if they differ.
+      placeholder: |
+        Rocky Linux 10, bash 5.2.37, podman 5.8.2 (rootless)
+    validations:
+      required: true
+
+  - type: textarea
+    id: config
+    attributes:
+      label: Settings
+      description: Output of `./localceph.sh config show`, with anything private removed.
+      render: ini
+
+  - type: textarea
+    id: bundle
+    attributes:
+      label: Bug bundle (optional, very helpful)
+      description: |
+        Run `./localceph.sh collect` and drag the `.tar.gz` file here. It holds status, logs and config from every host, with keys and S3 credentials removed. Have a look before you attach it.

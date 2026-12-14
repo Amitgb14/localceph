@@ -585,6 +585,10 @@ if needed, e.g. `sudo firewall-cmd --add-port=8080/tcp`.
   and Tentacle v20.2.5. Not yet tested: docker, real disks (`osd_devices`,
   `osd_db_devices`), `osd_cpus` as root, and Squid.
 
+## Contributing
+
+Bug reports and pull requests are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
 ## License
 
 Apache License 2.0. See [LICENSE](LICENSE).
