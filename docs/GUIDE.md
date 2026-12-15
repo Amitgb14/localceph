@@ -72,6 +72,21 @@ again: `./localceph.sh config unset rgw_bind`, then `up`.
 
 > Anyone on the network who has the keys can use S3. Keep them private.
 
+**Bucket in the host name (virtual-hosted style):** some S3 clients reach a
+bucket as `http://<bucket>.<host>:8080/key` instead of
+`http://<host>:8080/<bucket>/key` (LMCache's S3 connector does). Tell S3 which
+host name to expect:
+
+```bash
+./localceph.sh config set rgw_dns_name=localhost
+./localceph.sh up                              # restarts S3 only, keeps your data
+```
+
+Then `http://mybucket.localhost:8080` reaches the bucket `mybucket`. Names
+ending in `.localhost` resolve on most Linux; for another name, add wildcard
+DNS or `/etc/hosts` lines (`./localceph.sh check` warns when they are
+missing). To turn it off: `./localceph.sh config unset rgw_dns_name`, then `up`.
+
 ## 4. Stop, start, delete
 
 | You want to... | Run |

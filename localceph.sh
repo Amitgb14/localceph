@@ -146,7 +146,7 @@ run() {
 
 KNOWN_KEYS=(mon mgr osd rgw version image runtime data_dir osd_devices osd_size
             osd_memory_target pool_size host_ip public_network mon_port mon_v1_port
-            rgw_port rgw_bind s3_user pools bench_mode osd_db_devices osd_cpus ceph_options
+            rgw_port rgw_bind rgw_dns_name s3_user pools bench_mode osd_db_devices osd_cpus ceph_options
             results_dir warp_image profile layout hosts per_host ssh_user ssh_sudo
             ssh_command cluster_network
             node_name node_mon_map node_fsid node_image node_hosts node_domains node_peers)
@@ -166,7 +166,7 @@ set_defaults() {
   C_osd_devices='' C_osd_size=10G C_osd_memory_target=''
   C_pool_size=auto
   C_host_ip=127.0.0.1 C_public_network=''
-  C_mon_port=3300 C_mon_v1_port=6789 C_rgw_port=8080 C_rgw_bind=''
+  C_mon_port=3300 C_mon_v1_port=6789 C_rgw_port=8080 C_rgw_bind='' C_rgw_dns_name=''
   C_s3_user=localceph
   C_pools=''
   C_bench_mode=false C_osd_db_devices='' C_osd_cpus='' C_ceph_options=''
@@ -630,6 +630,10 @@ check_inputs() {
       [[ $C_rgw_bind == 0.0.0.0 ]] || usage_err "With several hosts, rgw_bind can only be 0.0.0.0 (each RGW listens on its own host's address otherwise)."
     fi
   fi
+  if [[ -n $C_rgw_dns_name ]]; then
+    [[ $C_rgw_dns_name =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] ||
+      usage_err "rgw_dns_name must be a host name such as localhost or s3.example.com (got '$C_rgw_dns_name')."
+  fi
 }
 
 check_devices() {
@@ -810,6 +814,15 @@ run_host_checks() {
       chk PASS "S3 address" "$C_rgw_bind"
     else
       chk FAIL "S3 address" "$C_rgw_bind is not an address of this machine" "check rgw_bind (0.0.0.0 means every address)"
+    fi
+  fi
+  # Virtual-hosted style needs <bucket>.<rgw_dns_name> to resolve.
+  if ((C_rgw > 0)) && [[ -n $C_rgw_dns_name ]]; then
+    if getent hosts "localceph-check.$C_rgw_dns_name" >/dev/null 2>&1; then
+      chk PASS "S3 bucket names" "<bucket>.$C_rgw_dns_name resolves (virtual-hosted style)"
+    else
+      chk WARN "S3 bucket names" "<bucket>.$C_rgw_dns_name does not resolve: virtual-hosted style requests will fail" \
+        "add a wildcard DNS record *.$C_rgw_dns_name, or an /etc/hosts line per bucket (*.localhost works on most Linux)"
     fi
   fi
 
@@ -1237,18 +1250,27 @@ create_rgw() { # <index>
       -o "/var/lib/ceph/radosgw/ceph-rgw.$r/keyring"
     touch "$dir/done"
   fi
-  # The listen address is fixed when the container is made: if rgw_bind
-  # changed, make it again (RGW keeps no data of its own).
-  local want="endpoint=$(rgw_listen_ip):$((C_rgw_port + i))" c
+  # The listen address and the DNS name are fixed when the container is
+  # made: if rgw_bind or rgw_dns_name changed, make it again (RGW keeps no
+  # data of its own).
+  local want="endpoint=$(rgw_listen_ip):$((C_rgw_port + i))" c args dns=()
+  [[ -n $C_rgw_dns_name ]] && dns=(--rgw-dns-name "$C_rgw_dns_name")
   c=$(cname "rgw.$r")
-  if [[ $(container_state "rgw.$r") != absent ]] &&
-     ! rt inspect -f '{{range .Args}}{{.}} {{end}}' "$c" 2>/dev/null | grep -qF -- "$want"; then
-    log "rgw.$r: listen address changed to ${want#endpoint=}, recreating its container"
-    run rt rm -f "$c"
+  if [[ $(container_state "rgw.$r") != absent ]]; then
+    args=$(rt inspect -f '{{range .Args}}{{.}} {{end}}' "$c" 2>/dev/null || true)
+    local dns_now=''
+    if [[ $args =~ --rgw-dns-name\ ([^ ]+) ]]; then dns_now=${BASH_REMATCH[1]}; fi
+    if [[ $args != *"$want"* ]]; then
+      log "rgw.$r: listen address changed to ${want#endpoint=}, recreating its container"
+      run rt rm -f "$c"
+    elif [[ $dns_now != "$C_rgw_dns_name" ]]; then
+      log "rgw.$r: rgw_dns_name changed to '${C_rgw_dns_name}', recreating its container"
+      run rt rm -f "$c"
+    fi
   fi
   start_daemon "rgw.$r" rgw radosgw -n "client.rgw.$r" \
     --keyring "/var/lib/ceph/radosgw/ceph-rgw.$r/keyring" \
-    --rgw-frontends "beast $want"
+    --rgw-frontends "beast $want" "${dns[@]}"
 }
 
 # Where RGW listens (rgw_bind, else host_ip), and an address to reach it at.
@@ -1584,6 +1606,9 @@ print_info() {
       lan=$(hostname -I 2>/dev/null | awk '{print $1}')
       printf '  %-12s: %s\n' "From network" "S3 listens on every address${lan:+ (e.g. http://$lan:$C_rgw_port)}; open the port in the firewall if needed"
     fi
+    if [[ -n $C_rgw_dns_name ]]; then
+      printf '  %-12s: %s\n' "Bucket URLs" "http://<bucket>.$C_rgw_dns_name:$C_rgw_port (virtual-hosted style)"
+    fi
     printf '  %-12s: %s\n' "Access key" "$ak"
     printf '  %-12s: %s\n' "Secret key" "$sk"
   fi
@@ -1623,6 +1648,7 @@ json_info_members() {
     "$(json_str "$DATA_DIR/etc/ceph.conf")" \
     "$(json_str "$DATA_DIR/etc/ceph.client.admin.keyring")" "$(json_str "$DATA_DIR/env")"
   printf '"mon_host":%s,"s3_endpoints":[%s],' "$(json_str "$mon_host")" "$(IFS=,; echo "${rgws[*]}")"
+  printf '"s3_dns_name":%s,' "$(json_str "$C_rgw_dns_name")"
   if [[ -n $ak ]]; then
     printf '"s3":{"user":%s,"access_key":%s,"secret_key":%s}' \
       "$(json_str "$(state_get s3_user)")" "$(json_str "$ak")" "$(json_str "$sk")"
@@ -2196,7 +2222,7 @@ node_conf() { # <index>
   if [[ -n ${NODE_OVR[$name.data_dir]:-} ]]; then echo "data_dir = ${NODE_OVR[$name.data_dir]}"
   elif ((DATA_DIR_EXPLICIT)); then echo "data_dir = $C_data_dir"; fi
   for k in runtime osd_size osd_memory_target pool_size public_network cluster_network \
-           mon_port mon_v1_port rgw_port rgw_bind s3_user ceph_options pools; do
+           mon_port mon_v1_port rgw_port rgw_bind rgw_dns_name s3_user ceph_options pools; do
     local var=C_$k
     echo "$k = ${!var}"
   done
@@ -4325,6 +4351,12 @@ rgw_port = 8080
 # itself stays on host_ip. Takes effect at the next 'up'.
 # rgw_bind = 0.0.0.0
 
+# Host name for virtual-hosted style S3 (http://<bucket>.<name>:port/key),
+# which some clients need (LMCache, AWS SDKs with path style off). Empty:
+# path style only. <bucket>.<name> must resolve: *.localhost does on most
+# Linux. Takes effect at the next 'up' (recreates the RGW containers).
+# rgw_dns_name = localhost
+
 # S3 user created when RGW is enabled.
 s3_user = localceph
 
@@ -4556,7 +4588,7 @@ cmd_add_host() {
 # (~/.config/localceph/localceph.conf). The old file is kept as .bak, and
 # a change that leaves the config unreadable is undone.
 CONFIG_EDITABLE=(mon mgr osd rgw version profile osd_devices osd_db_devices osd_size osd_memory_target
-                 pool_size public_network cluster_network host_ip rgw_port rgw_bind mon_port mon_v1_port
+                 pool_size public_network cluster_network host_ip rgw_port rgw_bind rgw_dns_name mon_port mon_v1_port
                  data_dir results_dir hosts per_host ssh_user ssh_sudo ssh_command s3_user pools
                  ceph_options osd_cpus runtime image warp_image layout)
 
