@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **`rgw_dns_name`**: set it (e.g. `localhost`) for S3 clients that put the
+  bucket in the host name (virtual-hosted style, e.g. LMCache). `up`
+  recreates the RGW containers when it changes; `check` warns when
+  `<bucket>.<name>` does not resolve; `info` shows the bucket URL and
+  `info --json` has `s3_dns_name`.
 - **Image-file OSDs on an SSD**: Ceph took them for hard disks (it cannot
   see the disk under a file) and tuned them as such: 1 op shard instead of
   8, the I/O scheduler sized for 315 IOPS and 150 MiB/s, device class `hdd`.

@@ -530,6 +530,7 @@ pool_size   = auto              # replicas; auto = number of OSDs, at most 3
 host_ip     = 127.0.0.1         # use a LAN IP to reach the cluster from elsewhere
 rgw_port    = 8080
 rgw_bind    = 0.0.0.0           # S3 only: reachable from the network (default: host_ip)
+rgw_dns_name = localhost        # virtual-hosted style: http://<bucket>.localhost:8080
 pools       = rbd:rbd, data     # created on up; name or name:application
 ```
 
@@ -575,6 +576,13 @@ To let other machines use S3 while the rest of Ceph stays local, set
 `rgw_bind = 0.0.0.0` and run `up` again; it recreates the RGW containers
 (S3 pauses a few seconds, no data is lost). Open the port in the firewall
 if needed, e.g. `sudo firewall-cmd --add-port=8080/tcp`.
+
+S3 clients that put the bucket in the host name (virtual-hosted style:
+`http://<bucket>.<name>:8080/key`, e.g. LMCache's S3 connector) need
+`rgw_dns_name`. Set it to the name clients use, e.g. `localhost`; then
+`<bucket>.<name>` must resolve too (`*.localhost` does on most Linux, else
+add wildcard DNS or `/etc/hosts` lines). `check` tells you, `up` recreates
+the RGW containers when it changes, and `info` shows the bucket URL.
 
 ## Limitations (0.0.1)
 
