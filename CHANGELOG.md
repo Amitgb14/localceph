@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Image-file OSDs on an SSD**: Ceph took them for hard disks (it cannot
+  see the disk under a file) and tuned them as such: 1 op shard instead of
+  8, the I/O scheduler sized for 315 IOPS and 150 MiB/s, device class `hdd`.
+  `up` now checks the disk under `data_dir`, and on an SSD or NVMe sets
+  `bluestore_debug_enforce_settings = ssd` for those OSDs and device class
+  `ssd`. On an NVMe, a workload that writes to S3 (LMCache KV-cache
+  offload, first requests) went from 1.8x slower than MinIO and SeaweedFS
+  to the same time.
 - **RGW data pool**: `up` now creates `default.rgw.buckets.data` itself,
   with about 50 PGs per OSD (8 to 256), before starting RGW. Left to RGW it
   got 1 PG, which Ceph's autoscaler never grew on a small cluster, so all S3

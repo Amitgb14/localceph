@@ -1184,6 +1184,47 @@ create_osd() { # <index>
   touch "$dir/done"
 }
 
+# Image-file OSDs on an SSD. Ceph cannot see the disk under a file and
+# takes it for a hard disk: 1 op shard instead of 8, mClock sized for 315
+# IOPS and 150 MiB/s, HDD cache and write settings, device class hdd. On an
+# NVMe, an S3-write-heavy workload (LMCache) took 1.8x as long. When the
+# filesystem under the data directory is on an SSD, say so
+# (bluestore_debug_enforce_settings is how Ceph lets you override what it
+# detects; real-disk OSDs are detected right).
+data_on_ssd() {
+  local src rota
+  src=$(df --output=source "$DATA_DIR/osd" 2>/dev/null | tail -n 1)
+  [[ $src == /dev/* ]] || return 1
+  rota=$(lsblk -ndo ROTA "$src" 2>/dev/null | head -n 1 | tr -d ' ')
+  [[ $rota == 0 ]]
+}
+ssd_tag() { if data_on_ssd; then echo ' ssd'; fi; } # for the up summary
+
+# Before an OSD starts: SSD settings if it is an image file on an SSD.
+tune_file_osd() { # <id>
+  local id=$1
+  [[ -f $DATA_DIR/osd/ceph-$id/localceph-device ]] && return 0
+  data_on_ssd || return 0
+  [[ $(ceph_cmd config get "osd.$id" bluestore_debug_enforce_settings </dev/null 2>>"$LOG") == ssd ]] && return 0
+  run ceph_cmd config set "osd.$id" bluestore_debug_enforce_settings ssd </dev/null || return 0
+  if [[ $(container_state "osd.$id") == running ]]; then
+    warn "osd.$id is on an SSD: restart it to use SSD settings (./localceph.sh restart osd.$id)"
+  fi
+}
+
+# After OSDs are up: device class ssd for the OSDs tuned above (Ceph gives
+# an OSD its class on the first start, from what it detected then).
+set_ssd_classes() {
+  local id cls
+  for id in $(ceph_cmd osd ls </dev/null 2>>"$LOG"); do
+    [[ $(ceph_cmd config get "osd.$id" bluestore_debug_enforce_settings </dev/null 2>>"$LOG") == ssd ]] || continue
+    cls=$(ceph_cmd osd crush get-device-class "osd.$id" </dev/null 2>>"$LOG" || true)
+    [[ $cls == ssd ]] && continue
+    [[ -n $cls ]] && run ceph_cmd osd crush rm-device-class "osd.$id" </dev/null
+    run ceph_cmd osd crush set-device-class ssd "osd.$id" </dev/null || true
+  done
+}
+
 osds_up() { ceph_cmd osd stat -f json 2>/dev/null | grep -q "\"num_up_osds\": *$1[,}]"; }
 
 create_rgw() { # <index>
@@ -1430,7 +1471,7 @@ cmd_up() {
       if [[ -f $od/localceph-device ]]; then
         desc+=("osd.$id $(cat "$od/localceph-device")$([[ -f $od/localceph-db-device ]] && echo "+db:$(cat "$od/localceph-db-device")")")
       else
-        desc+=("osd.$id file:$C_osd_size")
+        desc+=("osd.$id file:$C_osd_size$(ssd_tag)")
       fi
       idx=$(cat "$od/localceph-index" 2>/dev/null || echo "$id")
       EXTRA_RUN=()
@@ -1440,10 +1481,12 @@ cmd_up() {
         [[ $(container_state "osd.$id") == absent ]] || \
           warn "osd.$id: osd_cpus takes effect only for new containers (purge and up to apply)."
       fi
+      tune_file_osd "$id"
       start_daemon "osd.$id" osd ceph-osd -i "$id"
       EXTRA_RUN=()
     done < <(existing_osds)
     wait_until 300 "$C_osd OSDs to come up" osds_up "$C_osd"
+    set_ssd_classes
     # BlueStore's database needs ~750M even on an empty OSD: over the 6%
     # warning ratio on small image files. Real disks keep the default.
     # (Older releases without this option just skip it.)
@@ -1858,10 +1901,11 @@ cmd_node() {
       for id in "${ids[@]}"; do
         [[ -n $id ]] || continue
         od=$DATA_DIR/osd/ceph-$id
-        if [[ -f $od/localceph-device ]]; then desc+=("osd.$id $(cat "$od/localceph-device")"); else desc+=("osd.$id file"); fi
+        if [[ -f $od/localceph-device ]]; then desc+=("osd.$id $(cat "$od/localceph-device")"); else desc+=("osd.$id file$(ssd_tag)"); fi
         idx=$(cat "$od/localceph-index" 2>/dev/null || echo "$id")
         EXTRA_RUN=()
         if [[ -n ${cpus[$idx]:-} && ${cpus[$idx]} != - ]]; then EXTRA_RUN=(--cpuset-cpus "${cpus[$idx]}"); fi
+        tune_file_osd "$id"
         start_daemon "osd.$id" osd ceph-osd -i "$id" </dev/null
         EXTRA_RUN=()
       done
@@ -1913,6 +1957,8 @@ cmd_node() {
         *)      usage_err "_node wait: unknown '$what'" ;;
       esac
       echo ok ;;
+    ssd-classes)
+      set_ssd_classes; echo ok ;;
     ceph)
       ceph_cmd "$@" ;;
     bench)
@@ -2492,6 +2538,7 @@ cmd_up_multi() {
   step "Creating OSDs ($TOT_OSD)"
   par_nodes osds
   mon_run wait osds "$TOT_OSD" 600 >>"$LOG" 2>&1 || die "Not all $TOT_OSD OSDs came up." "see $LOG and each host's log"
+  mon_run ssd-classes >>"$LOG" 2>&1 || true
   if [[ $PROFILE == dev ]] && grep -q ' file' "$TMPD"/osds.* 2>/dev/null; then
     mon_run ceph config set osd bluestore_bluefs_warn_ratio 0.25 >>"$LOG" 2>&1 || true
   fi

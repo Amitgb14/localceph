@@ -500,6 +500,12 @@ warp_image     = docker.io/minio/warp:v1.3.1   # S3 benchmark tool
   `bluestore_bluefs_warn_ratio` is raised to 0.25. BlueStore's database
   (about 750M) is over the default 6% on a 10G file, and would otherwise
   leave the cluster in `HEALTH_WARN`.
+- **Image files on an SSD:** Ceph cannot see the disk under an image file
+  and tunes the OSD for a hard disk (1 op shard, I/O scheduler sized for
+  315 IOPS, device class `hdd`). When the filesystem under `data_dir` is on
+  an SSD or NVMe, `up` sets `bluestore_debug_enforce_settings = ssd` for
+  those OSDs and gives them device class `ssd`; `up` shows `file:10G ssd`.
+  An OSD that was already running needs a restart to pick up the settings.
 
 ## Configuration
 
