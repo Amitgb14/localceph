@@ -10,6 +10,11 @@
   `ssd`. On an NVMe, a workload that writes to S3 (LMCache KV-cache
   offload, first requests) went from 1.8x slower than MinIO and SeaweedFS
   to the same time.
+- **RGW data pool**: `up` now creates `default.rgw.buckets.data` itself,
+  with about 50 PGs per OSD (8 to 256), before starting RGW. Left to RGW it
+  got 1 PG, which Ceph's autoscaler never grew on a small cluster, so all S3
+  data went to one OSD: slow, and it could fill that OSD while the others
+  stayed empty. On an existing cluster, `up` raises a 1-PG data pool.
 
 ## 0.0.1 (2026-12-13)
 

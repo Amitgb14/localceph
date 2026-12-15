@@ -1269,6 +1269,39 @@ ensure_s3_user() {
   state_set s3_secret_key "$sk"
 }
 
+# RGW's bucket data pool. Left to RGW, it is created with 1 PG, and the
+# autoscaler does not grow it on a small cluster: every object then lands on
+# one OSD, which is slow and fills that OSD while the others stay empty.
+# Make it first with ~50 PGs per OSD (per copy), a power of two in 8..256.
+# The autoscaler stays on; it keeps an explicit pg_num.
+RGW_DATA_POOL=default.rgw.buckets.data
+rgw_data_pg_num() {
+  local osds size target pg=8
+  osds=$(ceph_cmd osd ls 2>>"$LOG" | grep -c . || true)
+  ((osds < 1)) && osds=1
+  size=$(pool_size)
+  target=$((osds * 50 / size))
+  while ((pg * 2 <= target && pg < 256)); do pg=$((pg * 2)); done
+  echo "$pg"
+}
+
+ensure_rgw_data_pool() {
+  local pg cur
+  pg=$(rgw_data_pg_num)
+  if ! ceph_cmd osd pool ls 2>>"$LOG" | grep -qx "$RGW_DATA_POOL"; then
+    run ceph_cmd osd pool create "$RGW_DATA_POOL" "$pg" "$pg"
+    run ceph_cmd osd pool application enable "$RGW_DATA_POOL" rgw
+    return
+  fi
+  # Clusters made before this fix: raise a 1-PG pool (an online PG split).
+  cur=$({ ceph_cmd osd pool get "$RGW_DATA_POOL" pg_num -f json 2>>"$LOG" || true; } |
+    sed -n 's/.*"pg_num": *\([0-9]*\).*/\1/p')
+  if [[ $cur == 1 ]]; then
+    log "$RGW_DATA_POOL has 1 PG: raising it to $pg"
+    run ceph_cmd osd pool set "$RGW_DATA_POOL" pg_num "$pg" || true
+  fi
+}
+
 pool_list() { # name:app per line
   local IFS=,
   local p
@@ -1470,6 +1503,7 @@ cmd_up() {
 
   if ((C_rgw > 0)); then
     step "Starting RGW ($C_rgw)"
+    ensure_rgw_data_pool
     for ((i = 0; i < C_rgw; i++)); do create_rgw "$i"; done
     for ((i = 0; i < C_rgw; i++)); do
       wait_until 300 "rgw.$i on port $((C_rgw_port + i))" rgw_ready $((C_rgw_port + i))
@@ -1878,6 +1912,7 @@ cmd_node() {
       (IFS=,; echo "${desc[*]}" | sed 's/,/, /g') ;;
     rgws)
       local i
+      ((C_rgw > 0)) && ensure_rgw_data_pool
       for ((i = 0; i < C_rgw; i++)); do create_rgw "$i"; done
       for ((i = 0; i < C_rgw; i++)); do
         wait_until 300 "rgw.$(rgw_id "$i") on $C_host_ip:$((C_rgw_port + i))" rgw_ready $((C_rgw_port + i))
