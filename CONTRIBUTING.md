@@ -53,8 +53,10 @@ in, then work on `http://localhost:5173`.
 
 ## Testing your change
 
-There is no automated test suite yet, so please test by hand and say how in
-your pull request:
+A few script functions have tests in `tests/` that need no cluster: run
+each with `bash tests/<file>.sh`. They load the script's functions without
+running a command. Most of the script has none yet, so please also test by
+hand and say how in your pull request:
 
 - **Script**: `bash -n localceph.sh`, then run what you changed against a
   real cluster: at least `up`, `status`, and `purge`; for benchmarks, a short
