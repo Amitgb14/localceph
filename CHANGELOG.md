@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Deleted S3 data is freed after 5 minutes** with the `dev` profile, not
+  after 2 hours (`rgw_gc_obj_min_wait`, `rgw_gc_processor_period`). Rewriting
+  test data no longer fills small OSDs while RGW waits. Applies when RGW
+  restarts.
+- **`check` sees how much image files can still grow.** It counted only new
+  files; it now adds what existing (sparse) files can still grow by, and
+  warns when that would reach the monitor's low-space warning
+  (`MON_DISK_LOW`), not only when it would fill the disk.
 - **`rgw_dns_name`**: set it (e.g. `localhost`) for S3 clients that put the
   bucket in the host name (virtual-hosted style, e.g. LMCache). `up`
   recreates the RGW containers when it changes; `check` warns when

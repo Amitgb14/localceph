@@ -99,7 +99,7 @@ must pass and which Ceph settings localceph changes.
 
 | Profile | For | Checks | Ceph settings |
 |---|---|---|---|
-| `dev` (default) | Development, QA | Problems are warnings | Relaxed: pool deletes allowed, size-1 pools, low-disk and PG warnings eased |
+| `dev` (default) | Development, QA | Problems are warnings | Relaxed: pool deletes allowed, size-1 pools, low-disk and PG warnings eased, deleted S3 data freed after 5 min |
 | `benchmark` | Performance runs | Image-file OSDs, `DEBUG`, too few failure domains **fail** | Pool size and pool deletes only |
 | `production` | A balanced, realistic cluster | Also needs ≥3 hosts, an odd number ≥3 of MONs, MGRs | Ceph defaults; nothing relaxed (pool size 3) |
 
@@ -500,6 +500,18 @@ warp_image     = docker.io/minio/warp:v1.3.1   # S3 benchmark tool
   `bluestore_bluefs_warn_ratio` is raised to 0.25. BlueStore's database
   (about 750M) is over the default 6% on a 10G file, and would otherwise
   leave the cluster in `HEALTH_WARN`.
+- **Deleted S3 data:** RGW frees it in the background (garbage collection),
+  by default only after 2 hours, so a test that rewrites data can fill small
+  OSDs meanwhile. The `dev` profile frees it after 5 minutes
+  (`rgw_gc_obj_min_wait` and `rgw_gc_processor_period` = 300). To free it
+  now: `podman exec localceph-mon.a radosgw-admin gc process --include-all`.
+- **Host disk space:** image files are sparse: they start almost empty and
+  grow on the host disk as data is written, up to `osd_size` each. `check`
+  adds up what the files can still grow by and warns when that would not
+  fit, or would bring the disk down to the monitor's low-space warning
+  (`MON_DISK_LOW`, at 10% free with `dev`, 30% otherwise; the monitor's data
+  shares the disk). BlueStore reuses space freed inside a file but does not
+  give it back to the host: only `purge` does.
 - **Image files on an SSD:** Ceph cannot see the disk under an image file
   and tunes the OSD for a hard disk (1 op shard, I/O scheduler sized for
   315 IOPS, device class `hdd`). When the filesystem under `data_dir` is on
