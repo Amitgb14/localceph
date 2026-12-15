@@ -1268,6 +1268,10 @@ set_ssd_classes() {
 
 osds_up() { ceph_cmd osd stat -f json 2>/dev/null | grep -q "\"num_up_osds\": *$1[,}]"; }
 
+# Does the running release know this config option? (Options come and go
+# between releases; setting an unknown one fails with EINVAL.)
+ceph_has_option() { ceph_cmd config help "$1" </dev/null >/dev/null 2>&1; }
+
 create_rgw() { # <index>
   local i=$1 r
   r=$(rgw_id "$i")
@@ -1539,8 +1543,9 @@ cmd_up() {
     set_ssd_classes
     # BlueStore's database needs ~750M even on an empty OSD: over the 6%
     # warning ratio on small image files. Real disks keep the default.
-    # (Older releases without this option just skip it.)
-    if [[ $PROFILE == dev && $(osd_backing) != disk ]]; then
+    # The option (and the warning) are new in umbrella (v21): skip it on
+    # older releases, which would answer "unrecognized config option".
+    if [[ $PROFILE == dev && $(osd_backing) != disk ]] && ceph_has_option bluestore_bluefs_warn_ratio; then
       run ceph_cmd config set osd bluestore_bluefs_warn_ratio 0.25 || true
     fi
     step_ok "$(IFS=,; echo "${desc[*]}" | sed 's/,/, /g')"
@@ -2594,7 +2599,10 @@ cmd_up_multi() {
   mon_run wait osds "$TOT_OSD" 600 >>"$LOG" 2>&1 || die "Not all $TOT_OSD OSDs came up." "see $LOG and each host's log"
   mon_run ssd-classes >>"$LOG" 2>&1 || true
   if [[ $PROFILE == dev ]] && grep -q ' file' "$TMPD"/osds.* 2>/dev/null; then
-    mon_run ceph config set osd bluestore_bluefs_warn_ratio 0.25 >>"$LOG" 2>&1 || true
+    # New in umbrella (v21): skip on older releases (see cmd_up).
+    if mon_run ceph config help bluestore_bluefs_warn_ratio >/dev/null 2>&1; then
+      mon_run ceph config set osd bluestore_bluefs_warn_ratio 0.25 >>"$LOG" 2>&1 || true
+    fi
   fi
   local per=()
   for i in "${!HOST_NAMES[@]}"; do

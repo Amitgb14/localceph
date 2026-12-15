@@ -499,7 +499,8 @@ warp_image     = docker.io/minio/warp:v1.3.1   # S3 benchmark tool
 - **Small image files:** with the `dev` profile, when OSDs are image files,
   `bluestore_bluefs_warn_ratio` is raised to 0.25. BlueStore's database
   (about 750M) is over the default 6% on a 10G file, and would otherwise
-  leave the cluster in `HEALTH_WARN`.
+  leave the cluster in `HEALTH_WARN`. The option and the warning are new in
+  umbrella (v21); on squid and tentacle there is nothing to raise.
 - **Deleted S3 data:** RGW frees it in the background (garbage collection),
   by default only after 2 hours, so a test that rewrites data can fill small
   OSDs meanwhile. The `dev` profile frees it after 5 minutes
