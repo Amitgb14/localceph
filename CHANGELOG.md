@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- **RGW data pool**: `up` now creates `default.rgw.buckets.data` itself,
+  with about 50 PGs per OSD (8 to 256), before starting RGW. Left to RGW it
+  got 1 PG, which Ceph's autoscaler never grew on a small cluster, so all S3
+  data went to one OSD: slow, and it could fill that OSD while the others
+  stayed empty. On an existing cluster, `up` raises a 1-PG data pool.
+
 ## 0.0.1 (2026-12-13)
 
 First release.
