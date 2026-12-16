@@ -151,7 +151,9 @@ cmd_node() {
       # it only at start, so tell them now.
       run ceph_cmd tell 'mon.*' config set osd_pool_default_size "$n" >/dev/null || true
       # (ceph_cmd reads stdin: list the pools first, not in a pipe.)
-      mapfile -t pools < <(ceph_cmd osd pool ls 2>>"$LOG" </dev/null)
+      # Erasure-coded pools keep k+m chunks: their size cannot change.
+      mapfile -t pools < <(ceph_cmd osd pool ls detail 2>>"$LOG" </dev/null |
+        awk '$1 == "pool" && $4 == "replicated" {gsub("\x27", "", $3); print $3}')
       for p in "${pools[@]}"; do
         [[ -n $p ]] || continue
         cur=$(ceph_cmd osd pool get "$p" size 2>>"$LOG" </dev/null | awk '{print $2}')
@@ -177,6 +179,8 @@ cmd_node() {
         *)      usage_err "_node wait: unknown '$what'" ;;
       esac
       echo ok ;;
+    ceph-ec-pools)
+      ec_pools ;;
     ssd-classes)
       set_ssd_classes; echo ok ;;
     ceph)

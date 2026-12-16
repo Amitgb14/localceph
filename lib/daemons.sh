@@ -284,9 +284,21 @@ rgw_data_pg_num() {
 }
 
 ensure_rgw_data_pool() {
-  local pg cur
+  local pg cur t
+  t=$(pool_type "$RGW_DATA_POOL")
+  if [[ $C_rgw_data_pool == ec* ]]; then
+    if [[ -z $t ]]; then
+      create_ec_pool "$RGW_DATA_POOL" "$C_rgw_data_pool"
+      log "$RGW_DATA_POOL: erasure coded, $EC_DESC"
+      run ceph_cmd osd pool application enable "$RGW_DATA_POOL" rgw </dev/null
+    elif [[ $t == replicated ]]; then
+      warn "rgw_data_pool = $C_rgw_data_pool, but S3 data is already in a replicated pool: kept as it is (a pool cannot change type; purge and up to start over)."
+    fi
+    return 0
+  fi
+  [[ $t == erasure ]] && return 0 # made erasure coded before: left as it is
   pg=$(rgw_data_pg_num)
-  if ! ceph_cmd osd pool ls 2>>"$LOG" | grep -qx "$RGW_DATA_POOL"; then
+  if [[ -z $t ]]; then
     run ceph_cmd osd pool create "$RGW_DATA_POOL" "$pg" "$pg"
     run ceph_cmd osd pool application enable "$RGW_DATA_POOL" rgw
     return
@@ -300,7 +312,7 @@ ensure_rgw_data_pool() {
   fi
 }
 
-pool_list() { # name:app per line
+pool_list() { # name[:app][:ec[=K+M]] per line
   local IFS=,
   local p
   for p in $C_pools; do
@@ -310,23 +322,11 @@ pool_list() { # name:app per line
 }
 
 create_pools() {
-  local existing spec name app made=()
-  existing=$(ceph_cmd osd pool ls 2>>"$LOG")
-  while read -r spec; do
-    name=${spec%%:*}
-    app=''
-    [[ $spec == *:* ]] && app=${spec#*:}
-    if ! grep -qx "$name" <<<"$existing"; then
-      run ceph_cmd osd pool create "$name"
-      case $app in
-        rbd) run tool_cmd rbd pool init "$name" ;;
-        '')  ;;
-        *)   run ceph_cmd osd pool application enable "$name" "$app" ;;
-      esac
-    fi
-    made+=("$name${app:+ ($app)}")
-  done < <(pool_list)
-  (IFS=,; echo "${made[*]}" | sed 's/,/, /g')
+  local spec made=() entries=()
+  mapfile -t entries < <(pool_list)
+  for spec in "${entries[@]}"; do create_pool_entry "$spec"; made+=("$POOL_DESC"); done
+  local IFS=';'
+  echo "${made[*]}" | sed 's/;/, /g'
 }
 
 # Run any ceph tool (rbd, rados, ...) inside a running monitor container.

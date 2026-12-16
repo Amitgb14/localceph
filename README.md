@@ -550,10 +550,39 @@ rgw_dns_name = localhost        # virtual-hosted style: http://<bucket>.localhos
 rgw_tls     = true              # S3 over HTTPS (certificate made for you, or rgw_tls_cert/_key)
 rgw_lb      = true              # one S3 address (port 7480) in front of every RGW
 pools       = rbd:rbd, data     # created on up; name or name:application
+                                # add :ec or :ec=4+2 for erasure coding
+rgw_data_pool = ec              # S3 object data erasure coded (new clusters)
 ```
 
 Other environment variables: `FORCE=1` erases disks that have data and skips
 the prompt, and `DEBUG=osd,rgw` (or `all`) turns on verbose daemon logs.
+
+## Erasure-coded pools
+
+Erasure coding stores each object as k data chunks plus m coding chunks on
+k+m different hosts (or OSDs), instead of whole copies: 4+2 survives two
+failures and uses 1.5x the space, where 3 copies use 3x.
+
+```ini
+pools         = data:rgw:ec, wide:ec=4+2, vms:rbd:ec
+rgw_data_pool = ec          # S3 object data (the bucket index stays replicated)
+```
+
+- `ec` alone picks the widest of 4+2, 2+2 and 2+1 that fits: 6 or more
+  hosts with OSDs give 4+2 per host. With fewer hosts than k+m, chunks go
+  to different OSDs instead, and losing one host can lose data. `check`
+  warns about that, and the `production` profile refuses it.
+- `ec=K+M` asks for exact numbers; `check` fails if there are fewer than
+  k+m OSDs.
+- An RBD pool on EC (`vms:rbd:ec`) keeps image metadata in the replicated
+  pool `vms` and the data in `vms-data`, which is set as its default data
+  pool: `rbd create vms/disk1 --size 10G` just works.
+- Writes need k+1 chunks (Ceph's default `min_size`): with m = 1, writes stop
+  while one chunk's OSD is down. Use m = 2 for failure tests.
+- A pool cannot change type. `up` keeps an existing pool as it is and warns;
+  for S3 data, set `rgw_data_pool` before the first `up`.
+- `remove-host` refuses to leave fewer hosts than an EC pool's k+m (unless
+  `FORCE=1`), and changing `pool_size` leaves EC pools alone.
 
 ## OSD storage
 

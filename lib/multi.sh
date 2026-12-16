@@ -151,7 +151,7 @@ node_conf() { # <index>
   if [[ -n ${NODE_OVR[$name.data_dir]:-} ]]; then echo "data_dir = ${NODE_OVR[$name.data_dir]}"
   elif ((DATA_DIR_EXPLICIT)); then echo "data_dir = $C_data_dir"; fi
   for k in runtime osd_size osd_memory_target pool_size public_network cluster_network \
-           mon_port mon_v1_port rgw_port rgw_bind rgw_dns_name rgw_tls rgw_lb rgw_lb_port rgw_lb_image \
+           mon_port mon_v1_port rgw_port rgw_bind rgw_dns_name rgw_tls rgw_lb rgw_lb_port rgw_lb_image rgw_data_pool \
            s3_user ceph_options pools; do
     local var=C_$k
     echo "$k = ${!var}"
@@ -541,6 +541,10 @@ cmd_up_multi() {
 
   if ((TOT_RGW > 0)); then
     step "Starting RGWs ($TOT_RGW)"
+    if [[ $C_rgw_data_pool == ec* ]] && mon_run ceph osd pool ls detail 2>/dev/null </dev/null |
+        awk -v p="'$RGW_DATA_POOL'" '$1 == "pool" && $3 == p && $4 == "replicated" {f = 1} END {exit !f}'; then
+      warn "rgw_data_pool = $C_rgw_data_pool, but S3 data is already in a replicated pool: kept as it is (a pool cannot change type; purge and up to start over)."
+    fi
     par_nodes rgws
     if [[ -z $(state_get s3_access_key) ]]; then
       local keys
@@ -758,13 +762,27 @@ cmd_remove_host() {
   fi
   # Copies of the data must still fit on the hosts that remain.
   local cur want=''
-  cur=$(mon_run ceph osd dump -f json 2>/dev/null </dev/null | grep -oE '"size": *[0-9]+' | grep -oE '[0-9]+$' | sort -n | tail -n 1 || true)
+  # (Replicated pools only: erasure-coded ones are checked below.)
+  cur=$(mon_run ceph osd pool ls detail 2>/dev/null </dev/null |
+    awk '$1 == "pool" && $4 == "replicated" {for (i = 5; i < NF; i++) if ($i == "size") print $(i + 1)}' | sort -n | sed -n '$p' || true)
   if ((${#ids[@]})) && [[ -n $cur ]] && ((cur > OSD_HOSTS)); then
     if [[ $C_pool_size == auto ]]; then
       want=$(pool_size)
     elif [[ $FORCE != 1 ]]; then
       usage_err "Pools keep $cur copies on different hosts, but only $OSD_HOSTS hosts with OSDs would remain." \
         "add a host first, lower pool_size, or FORCE=1 to remove $target anyway (data then stays degraded)"
+    fi
+  fi
+
+  # Erasure-coded pools spread k+m chunks over hosts: they cannot shrink.
+  if ((${#ids[@]})); then
+    local ecp n km d short=()
+    while read -r n km d; do
+      [[ -n $n && $d == host ]] && ((km > OSD_HOSTS)) && short+=("$n (k+m = $km)")
+    done < <(mon_run ceph-ec-pools 2>/dev/null </dev/null || true)
+    if ((${#short[@]})) && [[ $FORCE != 1 ]]; then
+      usage_err "Erasure-coded pools need more hosts with OSDs than the $OSD_HOSTS that would remain: ${short[*]}." \
+        "add a host first, or FORCE=1 to remove $target anyway (those pools then stay degraded)"
     fi
   fi
 

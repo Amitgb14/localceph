@@ -48,6 +48,7 @@ check_inputs() {
       usage_err "rgw_dns_name must be a host name such as localhost or s3.example.com (got '$C_rgw_dns_name')."
   fi
   check_rgw_tls_inputs
+  check_ec_inputs
 }
 
 # check_file_space <new image files>: image files are sparse, so a cluster
