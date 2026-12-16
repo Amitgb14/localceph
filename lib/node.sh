@@ -123,11 +123,21 @@ cmd_node() {
     rgws)
       local i
       ((C_rgw > 0)) && ensure_rgw_data_pool
+      ensure_rgw_tls
       for ((i = 0; i < C_rgw; i++)); do create_rgw "$i"; done
       for ((i = 0; i < C_rgw; i++)); do
         wait_until 300 "rgw.$(rgw_id "$i") on $C_host_ip:$((C_rgw_port + i))" rgw_ready $((C_rgw_port + i))
       done
       echo "$C_rgw" ;;
+    lb)
+      # lb <host:port>...: the S3 balancer on this host.
+      (($# > 0)) || usage_err "_node lb <host:port>..."
+      start_lb "$@"
+      wait_until 60 "the S3 balancer on $C_host_ip:$C_rgw_lb_port" lb_ready "$(rgw_reach_ip)"
+      echo ok ;;
+    lb-off)
+      remove_lb
+      echo ok ;;
     s3user)
       ensure_s3_user
       printf '%s %s\n' "$(state_get s3_access_key)" "$(state_get s3_secret_key)" ;;
@@ -233,7 +243,7 @@ cmd_node() {
       rm -rf "$tmp" ;;
     down)
       local t c
-      for t in rgw osd mgr mon; do
+      for t in lb rgw osd mgr mon; do
         for c in $(our_containers "$t"); do run rt stop -t 30 "$c" || true; done
       done
       echo stopped ;;

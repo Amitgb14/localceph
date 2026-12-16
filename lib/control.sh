@@ -12,7 +12,7 @@ resolve_daemons() {
     a=${a#"$PREFIX"-}
     case $a in
       all) found=$(our_containers) ;;
-      mon|mgr|osd|rgw) found=$(our_containers "$a") ;;
+      mon|mgr|osd|rgw|lb) found=$(our_containers "$a") ;;
       *)
         [[ $(container_state "$a") != absent ]] || usage_err "No daemon named $a." "see: $0 status"
         found=$(cname "$a") ;;
@@ -30,6 +30,7 @@ daemon_ready() {
     mgr) ceph_cmd mgr dump -f json 2>/dev/null | grep -Eq "\"active_name\": *\"${n#mgr.}\"|\"name\": *\"${n#mgr.}\"" ;;
     osd) ceph_cmd osd dump 2>/dev/null | grep -q "^$n up " ;;
     rgw) rgw_ready $((C_rgw_port + ${n#rgw.})) ;;
+    lb) lb_ready ;;
   esac
 }
 
@@ -41,6 +42,7 @@ daemon_gone() {
     osd) ceph_cmd osd dump 2>/dev/null | grep -q "^$n down " ;;
     mgr) ! ceph_cmd mgr dump -f json 2>/dev/null | grep -Eq "\"(active_name|name)\": *\"${n#mgr.}\"" ;;
     rgw) ! rgw_ready $((C_rgw_port + ${n#rgw.})) ;;
+    lb) ! lb_ready ;;
   esac
 }
 

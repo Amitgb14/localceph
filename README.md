@@ -547,6 +547,8 @@ host_ip     = 127.0.0.1         # use a LAN IP to reach the cluster from elsewhe
 rgw_port    = 8080
 rgw_bind    = 0.0.0.0           # S3 only: reachable from the network (default: host_ip)
 rgw_dns_name = localhost        # virtual-hosted style: http://<bucket>.localhost:8080
+rgw_tls     = true              # S3 over HTTPS (certificate made for you, or rgw_tls_cert/_key)
+rgw_lb      = true              # one S3 address (port 7480) in front of every RGW
 pools       = rbd:rbd, data     # created on up; name or name:application
 ```
 
@@ -571,6 +573,8 @@ Rootless: `~/.local/share/localceph`. As root: `/var/lib/localceph`.
 etc/ceph.conf, etc/ceph.client.admin.keyring   # client config
 mon/ mgr/ osd/ rgw/                            # daemon data
 env                                            # source it for client env vars
+etc/rgw.crt, etc/rgw-ca.crt, tls/              # S3 certificate and its CA (rgw_tls)
+lb/haproxy.cfg                                 # S3 balancer config (rgw_lb)
 cluster-info.txt                               # endpoints and keys
 localceph.log                                  # detailed log of every run
 state                                          # fsid, image, S3 keys
@@ -586,6 +590,7 @@ networking, and carry the label `localceph=1`.
 | MON a, b, c, … | 3300, 3301, … (msgr2) and 6789, 6790, … (msgr1) |
 | MGR, OSD | 6800–7300, chosen by Ceph |
 | RGW 0, 1, … | 8080, 8081, … |
+| S3 balancer (`rgw_lb`) | 7480 (`rgw_lb_port`) |
 
 Everything listens on `host_ip` (127.0.0.1 by default: this machine only).
 To let other machines use S3 while the rest of Ceph stays local, set
@@ -600,6 +605,27 @@ S3 clients that put the bucket in the host name (virtual-hosted style:
 add wildcard DNS or `/etc/hosts` lines). `check` tells you, `up` recreates
 the RGW containers when it changes, and `info` shows the bucket URL.
 
+### HTTPS and one S3 address for every RGW
+
+`rgw_tls = true` makes every RGW serve HTTPS on its port. Without
+`rgw_tls_cert` and `rgw_tls_key`, localceph makes a certificate for the host
+addresses, `localhost` and `rgw_dns_name` (and `*.rgw_dns_name`), signed by
+a CA of its own kept in `data_dir/tls`. Clients trust `etc/rgw-ca.crt`,
+which the `env` file sets as `AWS_CA_BUNDLE`; `curl --cacert` takes it too.
+The CA stays the same when the certificate is made again for new addresses.
+For bucket names over HTTPS, use a name with a dot, such as
+`rgw_dns_name = s3.localhost`: TLS clients refuse `*.localhost`.
+
+`rgw_lb = true` starts HAProxy (`docker.io/library/haproxy:3.2-alpine`,
+`rgw_lb_image`) on port 7480 (`rgw_lb_port`). It spreads connections over
+every RGW and stops using one that fails its health check (`GET /` every 2
+seconds), so S3 keeps working while an RGW restarts. It forwards TCP, so
+HTTPS goes through to the RGWs. `AWS_ENDPOINT_URL` in the `env` file points
+at it, and `info` shows it as "S3 balanced". On several hosts it runs on the
+first host with an RGW: one balancer, not a highly available pair.
+
+Both take effect at the next `up` (the RGWs restart; data is kept).
+
 ## Limitations (0.0.1)
 
 - One single-host cluster per user, because its container names are not
@@ -609,6 +635,8 @@ the RGW containers when it changes, and `info` shows the bucket URL.
 - No upgrades between releases. Use `purge` and then `up` with the new `VERSION`.
 - Several hosts: tested with simulated hosts on one machine (loopback
   addresses), not yet across real machines.
+- The S3 balancer (`rgw_lb`) is one HAProxy on one host: if that host goes
+  down, clients must use the RGW addresses directly (no floating address).
 - Web UI: "Set up access" (`ssh-setup`) not yet tested with a real password
   on a real remote host.
 - Tested with rootless podman on Rocky Linux 10, with Ceph Umbrella v21.2.0

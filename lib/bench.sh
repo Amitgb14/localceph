@@ -390,6 +390,8 @@ bench_s3() {
   local args=("${BO[op]}" --host "$hosts" --bucket "$BENCH_BUCKET" --obj.size "${BO[obj-size]}"
               --concurrent "${BO[concurrent]}" --duration "${BO[time]}s" --benchdata /results/warp)
   [[ ${BO[op]} != put ]] && args+=(--objects "${BO[objects]}")
+  # The made certificate is not in warp's trust store.
+  rgw_tls_on && args+=(--tls --insecure)
   # Several hosts: this warp coordinates the warp clients on every host.
   [[ -n ${BO[warp-clients]:-} ]] && args+=(--warp-client "${BO[warp-clients]}")
   bench_wait_start

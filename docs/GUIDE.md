@@ -87,6 +87,23 @@ ending in `.localhost` resolve on most Linux; for another name, add wildcard
 DNS or `/etc/hosts` lines (`./localceph.sh check` warns when they are
 missing). To turn it off: `./localceph.sh config unset rgw_dns_name`, then `up`.
 
+**HTTPS, and one address for several RGWs:**
+
+```bash
+./localceph.sh config set rgw_tls=true rgw_lb=true
+./localceph.sh up                              # restarts S3 only, keeps your data
+. ~/.local/share/localceph/env                 # AWS_ENDPOINT_URL=https://…:7480, AWS_CA_BUNDLE
+aws s3 ls
+```
+
+localceph makes the certificate and a CA for it; clients trust the CA file
+that `info` shows (`curl --cacert <file>`). To use your own certificate:
+`config set rgw_tls_cert=/path/s3.crt rgw_tls_key=/path/s3.key`. With
+HTTPS, bucket names in the host need a name with a dot:
+`config set rgw_dns_name=s3.localhost`. Port 7480 is the balancer: it sends
+each connection to an RGW that is up. To turn either off:
+`./localceph.sh config set rgw_tls=false` (or `rgw_lb=false`), then `up`.
+
 ## 4. Stop, start, delete
 
 | You want to... | Run |

@@ -151,7 +151,8 @@ node_conf() { # <index>
   if [[ -n ${NODE_OVR[$name.data_dir]:-} ]]; then echo "data_dir = ${NODE_OVR[$name.data_dir]}"
   elif ((DATA_DIR_EXPLICIT)); then echo "data_dir = $C_data_dir"; fi
   for k in runtime osd_size osd_memory_target pool_size public_network cluster_network \
-           mon_port mon_v1_port rgw_port rgw_bind rgw_dns_name s3_user ceph_options pools; do
+           mon_port mon_v1_port rgw_port rgw_bind rgw_dns_name rgw_tls rgw_lb rgw_lb_port rgw_lb_image \
+           s3_user ceph_options pools; do
     local var=C_$k
     echo "$k = ${!var}"
   done
@@ -167,11 +168,21 @@ push_nodes() {
   mkdir -p "$stage/lib"
   cp "$SELF" "$stage/localceph.sh"
   for p in "${LOCALCEPH_PARTS[@]}"; do cp "$LOCALCEPH_LIB/$p.sh" "$stage/lib/"; done
-  tar -C "$stage" -cf "$TMPD/localceph.tar" localceph.sh lib
+  # The S3 certificate (rgw_tls): one for every host, made here. Without
+  # it (TLS off, or purge), the hosts' copies are removed.
+  local tls=()
+  if rgw_tls_on && ((TOT_RGW > 0)) && [[ ${HOSTS_MODE:-} != purge ]]; then
+    ensure_rgw_tls "${HOST_ADDRS[@]}"
+    cp "$DATA_DIR/etc/rgw.crt" "$stage/rgw.crt"
+    (umask 077 && cp "$DATA_DIR/etc/rgw.key" "$stage/rgw.key")
+    tls=(rgw.crt rgw.key)
+  fi
+  tar -C "$stage" -cf "$TMPD/localceph.tar" localceph.sh lib "${tls[@]}"
   # Unpacked into a fresh folder, then each file is renamed into place:
   # simulated hosts share one home folder, and a rename is atomic.
   local install='mkdir -p "$HOME/.localceph/lib" && d=$(mktemp -d "$HOME/.localceph/.new.XXXXXX") &&
     tar -C "$d" -xf - && for f in "$d"/lib/*.sh; do mv -f "$f" "$HOME/.localceph/lib/" || exit 1; done &&
+    for f in rgw.crt rgw.key; do if [ -f "$d/$f" ]; then mv -f "$d/$f" "$HOME/.localceph/$f" || exit 1; else rm -f "$HOME/.localceph/$f"; fi; done &&
     chmod +x "$d/localceph.sh" && mv -f "$d/localceph.sh" "$HOME/.localceph/localceph.sh" && rm -rf "$d"'
   local pids=()
   for i in "${!HOST_NAMES[@]}"; do
@@ -538,7 +549,11 @@ cmd_up_multi() {
       state_set s3_access_key "${keys%% *}"
       state_set s3_secret_key "${keys#* }"
     fi
-    step_ok "$(rgw_endpoints | paste -sd' ' -)"
+    up_lb_multi
+    local lb; lb=$(lb_endpoint)
+    step_ok "$(rgw_endpoints | paste -sd' ' -)${lb:+, balanced: $lb}"
+  else
+    up_lb_multi
   fi
 
   step "Waiting for health"
@@ -577,7 +592,7 @@ rgw_endpoints() {
   local i n j
   for i in "${!HOST_NAMES[@]}"; do
     n=${HOST_NAMES[$i]}
-    for ((j = 0; j < HN_RGW[$n]; j++)); do echo "http://${HOST_ADDRS[$i]}:$((C_rgw_port + j))"; done
+    for ((j = 0; j < HN_RGW[$n]; j++)); do echo "$(rgw_scheme)://${HOST_ADDRS[$i]}:$((C_rgw_port + j))"; done
   done
 }
 

@@ -46,6 +46,7 @@ one area:
 | `helpers.sh` | Small helpers: names, addresses, OSD sizes |
 | `checks.sh` | Input checks and the pre-flight check |
 | `daemons.sh` | `ceph.conf`, creating each daemon (MON, MGR, OSD, RGW), health |
+| `rgw-lb.sh` | S3 over TLS (certificates) and the HAProxy balancer in front of the RGWs |
 | `up.sh` | `up` on one host, and the info it prints |
 | `json.sh` | `status`, and JSON output for `status` and `info` |
 | `control.sh` | Failure testing on one host: `stop`, `start`, `restart`, `kill` |

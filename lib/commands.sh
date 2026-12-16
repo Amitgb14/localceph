@@ -25,7 +25,7 @@ cmd_down() {
   # Stop OSDs from being marked out (and data from rebalancing) while down.
   [[ -n $(running_mon) ]] && ceph_cmd osd set noout >/dev/null 2>&1 || true
   local t c
-  for t in rgw osd mgr mon; do
+  for t in lb rgw osd mgr mon; do
     for c in $(our_containers "$t"); do
       printf 'Stopping %-22s' "$c"
       run rt stop -t 30 "$c" || true
@@ -169,6 +169,19 @@ rgw_port = 8080
 # path style only. <bucket>.<name> must resolve: *.localhost does on most
 # Linux. Takes effect at the next 'up' (recreates the RGW containers).
 # rgw_dns_name = localhost
+
+# S3 over HTTPS on every RGW port. With no certificate given, localceph
+# makes one (signed by its own CA: trust DATA_DIR/etc/rgw-ca.crt, which the
+# env file sets as AWS_CA_BUNDLE). Takes effect at the next 'up'.
+# rgw_tls = true
+# rgw_tls_cert = /path/to/s3.crt
+# rgw_tls_key = /path/to/s3.key
+
+# One S3 address for every RGW: HAProxy on rgw_lb_port spreads connections
+# and skips an RGW that is down. Several hosts: it runs on the first host
+# with an RGW. AWS_ENDPOINT_URL in the env file then points at it.
+# rgw_lb = true
+# rgw_lb_port = 7480
 
 # S3 user created when RGW is enabled.
 s3_user = localceph
