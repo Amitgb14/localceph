@@ -181,6 +181,10 @@ cmd_node() {
       echo ok ;;
     ceph-ec-pools)
       ec_pools ;;
+    rgwadmin)
+      rgwadmin_cmd "$@" ;;
+    bucket-table)
+      bucket_table "$@" ;;
     ssd-classes)
       set_ssd_classes; echo ok ;;
     ceph)

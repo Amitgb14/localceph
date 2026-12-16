@@ -7,7 +7,7 @@
 KNOWN_KEYS=(mon mgr osd rgw version image runtime data_dir osd_devices osd_size
             osd_memory_target pool_size host_ip public_network mon_port mon_v1_port
             rgw_port rgw_bind rgw_dns_name rgw_tls rgw_tls_cert rgw_tls_key rgw_lb rgw_lb_port rgw_lb_image rgw_data_pool
-            s3_user pools bench_mode osd_db_devices osd_cpus ceph_options
+            s3_user s3_quota buckets lifecycle_day pools bench_mode osd_db_devices osd_cpus ceph_options
             results_dir warp_image profile layout hosts per_host ssh_user ssh_sudo
             ssh_command cluster_network
             node_name node_mon_map node_fsid node_image node_hosts node_domains node_peers)
@@ -31,6 +31,7 @@ set_defaults() {
   C_rgw_tls=false C_rgw_tls_cert='' C_rgw_tls_key=''
   C_rgw_lb=false C_rgw_lb_port=7480 C_rgw_lb_image=docker.io/library/haproxy:3.2-alpine
   C_s3_user=localceph C_rgw_data_pool=replicated
+  C_s3_quota='' C_buckets='' C_lifecycle_day=''
   C_pools=''
   C_bench_mode=false C_osd_db_devices='' C_osd_cpus='' C_ceph_options=''
   C_results_dir=./localceph-results

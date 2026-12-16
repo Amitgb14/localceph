@@ -225,19 +225,26 @@ create_rgw() { # <index>
   # The listen address, TLS and the DNS name are fixed when the container
   # is made: if rgw_bind, rgw_tls or rgw_dns_name changed, make it again
   # (RGW keeps no data of its own). A new certificate needs a restart.
-  local want c args dns=()
+  local want c args dns=() lc=()
   want=$(rgw_frontend "$i")
   [[ -n $C_rgw_dns_name ]] && dns=(--rgw-dns-name "$C_rgw_dns_name")
+  # lifecycle_day (testing): a lifecycle "day" lasts that many seconds. RGW
+  # reads it only when it starts.
+  [[ -n $C_lifecycle_day ]] && lc=(--rgw-lc-debug-interval "$C_lifecycle_day")
   c=$(cname "rgw.$r")
   if [[ $(container_state "rgw.$r") != absent ]]; then
     args=$(rt inspect -f '{{range .Args}}{{.}} {{end}}' "$c" 2>/dev/null || true)
-    local dns_now=''
+    local dns_now='' lc_now=''
     if [[ $args =~ --rgw-dns-name\ ([^ ]+) ]]; then dns_now=${BASH_REMATCH[1]}; fi
+    if [[ $args =~ --rgw-lc-debug-interval\ ([^ ]+) ]]; then lc_now=${BASH_REMATCH[1]}; fi
     if [[ $args != *"beast $want "* ]]; then
       log "rgw.$r: listen address or TLS changed ($want), recreating its container"
       run rt rm -f "$c"
     elif [[ $dns_now != "$C_rgw_dns_name" ]]; then
       log "rgw.$r: rgw_dns_name changed to '${C_rgw_dns_name}', recreating its container"
+      run rt rm -f "$c"
+    elif [[ $lc_now != "$C_lifecycle_day" ]]; then
+      log "rgw.$r: lifecycle_day changed to '${C_lifecycle_day}', recreating its container"
       run rt rm -f "$c"
     elif ((RGW_CERT_CHANGED)) && [[ $(container_state "rgw.$r") == running ]]; then
       log "rgw.$r: the S3 certificate changed, restarting it"
@@ -246,7 +253,7 @@ create_rgw() { # <index>
   fi
   start_daemon "rgw.$r" rgw radosgw -n "client.rgw.$r" \
     --keyring "/var/lib/ceph/radosgw/ceph-rgw.$r/keyring" \
-    --rgw-frontends "beast $want" "${dns[@]}"
+    --rgw-frontends "beast $want" "${dns[@]}" "${lc[@]}"
 }
 
 # Where RGW listens (rgw_bind, else host_ip), and an address to reach it at.

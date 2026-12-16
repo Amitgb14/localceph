@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **S3 buckets from the config.** `buckets = models:quota=50G,
+  logs:expire=7, backups:versioning:noncurrent=30` makes `up` create each
+  bucket (owned by `s3_user`) and match its quota, object limit,
+  versioning and lifecycle; running `up` again applies changes. A bucket
+  taken out of the list is never deleted, and only settings localceph made
+  are undone. `s3_quota` caps the S3 user over all its buckets.
+  `lifecycle_day = 60` (testing only, refused with `production`) makes a
+  lifecycle "day" last 60 seconds. New command: `buckets [--json]` lists
+  every bucket with its size, quota, versioning and lifecycle. Requests
+  are signed by curl (7.75 or newer; `check` says when it is older), with
+  the keys passed in a file, never on the command line.
 - **Erasure-coded pools.** `pools` entries take `:ec` (k+m chosen from the
   cluster: 4+2, 2+2 or 2+1, per host when there are enough hosts, else per
   OSD) or `:ec=K+M`; `rgw_data_pool = ec` stores S3 object data erasure

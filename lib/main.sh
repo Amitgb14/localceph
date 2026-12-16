@@ -101,7 +101,7 @@ main() {
   if [[ $cmd == probe ]]; then cmd_probe "${ARGS[@]}"; return; fi
   if [[ $cmd == ssh-setup ]]; then cmd_ssh_setup "${ARGS[@]}"; return; fi
   if [[ $cmd == _node ]]; then
-    if [[ ${ARGS[0]:-} != @(check|ps|export-etc|ceph|wait|bench|logs|collect) ]]; then
+    if [[ ${ARGS[0]:-} != @(check|ps|export-etc|ceph|rgwadmin|bucket-table|wait|bench|logs|collect) ]]; then
       exec 9>"$DATA_DIR/.lock"
       flock -w 600 9 || die "Another localceph action is running on $DATA_DIR."
     fi
@@ -117,6 +117,7 @@ main() {
       down)   no_args; cmd_down_multi ;;
       purge)  no_args; cmd_purge_multi ;;
       ceph)   cmd_ceph_multi "${ARGS[@]}" ;;
+      buckets) no_args; cmd_buckets ;;
       wait)   no_args; cmd_wait_multi ;;
       bench)  cmd_bench_multi "${ARGS[@]}" ;;
       stop|start|restart|kill) cmd_ctl_multi "$cmd" "${ARGS[@]}" ;;
@@ -124,7 +125,7 @@ main() {
       collect) no_args; cmd_collect_multi ;;
       remove-host) cmd_remove_host "${ARGS[@]}" ;;
       add-host) cmd_add_host "${ARGS[@]}" ;;
-      *)      usage_err "'$cmd' is not available in multi-host mode yet." "available: up, check, status, info, ceph, wait, bench, stop, kill, start, restart, logs, collect, down, purge, add-host, remove-host, ui" ;;
+      *)      usage_err "'$cmd' is not available in multi-host mode yet." "available: up, check, status, info, ceph, buckets, wait, bench, stop, kill, start, restart, logs, collect, down, purge, add-host, remove-host, ui" ;;
     esac
     return
   fi
@@ -136,6 +137,7 @@ main() {
     info)    no_args; cmd_info ;;
     wait)    no_args; cmd_wait ;;
     ceph)    cmd_ceph "${ARGS[@]}" ;;
+    buckets) no_args; cmd_buckets ;;
     shell)   cmd_shell ;;
     logs)    cmd_logs "${ARGS[@]}" ;;
     purge)   no_args; cmd_purge ;;

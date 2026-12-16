@@ -196,6 +196,21 @@ s3_user = localceph
 # Only for a new cluster (an existing pool cannot change type).
 # rgw_data_pool = ec
 
+# S3 buckets to create on 'up', owned by s3_user. Options after the name:
+#   quota=SIZE     most data the bucket may hold (e.g. 50G)
+#   objects=N      most objects it may hold
+#   expire=DAYS    delete objects this many days after they were written
+#   versioning     keep old versions of overwritten and deleted objects
+#   noncurrent=DAYS  delete old versions this many days after (needs versioning)
+# Changing an option and running 'up' again changes the bucket. Buckets
+# taken out of the list are left as they are (never deleted).
+# buckets = models:quota=50G, logs:expire=7, backups:versioning:noncurrent=30
+# Most data s3_user may hold over all its buckets.
+# s3_quota = 100G
+# Testing only: a lifecycle "day" lasts this many seconds, so expire=1
+# deletes objects after about that long. Not allowed with --profile production.
+# lifecycle_day = 60
+
 # ---- Benchmarking ----
 # One DB/WAL device (or partition) per OSD, in the same order as osd_devices.
 # Use '-' to skip an OSD. Needs root.
@@ -254,6 +269,7 @@ Benchmarks (see: $0 bench --help):
 
 Tools:
   ceph <args>     Run a ceph command, e.g. '$0 ceph osd tree'
+  buckets [--json]  List S3 buckets: size, quota, versioning, lifecycle
   shell           Open a shell with the ceph tools
   logs <daemon>   Show a daemon's log, e.g. '$0 logs osd.0 -f'
   collect [-o FILE]  Bundle status, logs and config for a bug report
@@ -287,7 +303,7 @@ Other environment variables:
   PROFILE=dev|benchmark|production   LAYOUT=<name|file>
 
 Several hosts: set 'hosts' and 'per_host' in the config file (see '$0 init');
-then check, up, status, info, ceph, wait, down and purge act on every host.
+then check, up, status, info, ceph, buckets, wait, down and purge act on every host.
   add-host NAME=ADDR [--osd N --mon N --mgr N --rgw N --devices LIST]
                   Add it to hosts in the config, then up (--check-only: check only)
   remove-host NAME [--yes] [--timeout S]   Move its data to the other hosts,

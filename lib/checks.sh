@@ -49,6 +49,7 @@ check_inputs() {
   fi
   check_rgw_tls_inputs
   check_ec_inputs
+  check_bucket_inputs
 }
 
 # check_file_space <new image files>: image files are sparse, so a cluster
@@ -236,6 +237,11 @@ run_host_checks() {
     chk FAIL "tools" "missing: ${missing[*]}" "install util-linux, coreutils, iproute and curl"
   else
     chk PASS "tools" "all present"
+  fi
+  # buckets: S3 requests signed by curl (--aws-sigv4, curl 7.75+), on the controller.
+  if [[ -z $NODE && -n $C_buckets ]] && command -v curl >/dev/null &&
+      ! curl --help all 2>/dev/null | grep -q -- --aws-sigv4; then
+    chk FAIL "curl" "$(curl --version | sed -n '1s/^curl \([^ ]*\).*/\1/p') cannot sign S3 requests (buckets need curl 7.75 or newer)" "update curl, or remove buckets from the config"
   fi
 
   # Ceph image: present, or the registry can be reached.
