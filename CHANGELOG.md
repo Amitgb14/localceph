@@ -10,6 +10,9 @@
   files; it now adds what existing (sparse) files can still grow by, and
   warns when that would reach the monitor's low-space warning
   (`MON_DISK_LOW`), not only when it would fill the disk.
+- `up` no longer logs `Error EINVAL: unrecognized config option
+  'bluestore_bluefs_warn_ratio'` on squid and tentacle: the option is new in
+  umbrella (v21), so it is now set only on releases that have it.
 - **`rgw_dns_name`**: set it (e.g. `localhost`) for S3 clients that put the
   bucket in the host name (virtual-hosted style, e.g. LMCache). `up`
   recreates the RGW containers when it changes; `check` warns when
