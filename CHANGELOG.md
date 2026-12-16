@@ -12,7 +12,10 @@
   lifecycle "day" last 60 seconds. New command: `buckets [--json]` lists
   every bucket with its size, quota, versioning and lifecycle. Requests
   are signed by curl (7.75 or newer; `check` says when it is older), with
-  the keys passed in a file, never on the command line.
+  the keys passed in a file, never on the command line. On several hosts,
+  all quota changes go to the monitor host in one call.
+- The state file (it holds the S3 keys) is now readable by its owner only;
+  it was readable by every user on the machine.
 - **Erasure-coded pools.** `pools` entries take `:ec` (k+m chosen from the
   cluster: 4+2, 2+2 or 2+1, per host when there are enough hosts, else per
   OSD) or `:ec=K+M`; `rgw_data_pool = ec` stores S3 object data erasure

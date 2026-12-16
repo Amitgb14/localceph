@@ -185,6 +185,8 @@ cmd_node() {
       rgwadmin_cmd "$@" ;;
     bucket-table)
       bucket_table "$@" ;;
+    quotas)
+      quota_ops "$@" ;;
     ssd-classes)
       set_ssd_classes; echo ok ;;
     ceph)

@@ -8,9 +8,11 @@ state_get() {
   [[ -f $STATE_FILE ]] || return 0
   sed -n "s/^$1=//p" "$STATE_FILE" | tail -n 1
 }
+# The state file holds the S3 keys: readable by its owner only.
 state_set() {
   local tmp=$STATE_FILE.tmp
-  { [[ -f $STATE_FILE ]] && grep -v "^$1=" "$STATE_FILE" || true; echo "$1=$2"; } >"$tmp"
+  (umask 077 && { [[ -f $STATE_FILE ]] && grep -v "^$1=" "$STATE_FILE" || true; echo "$1=$2"; } >"$tmp")
+  chmod 600 "$tmp"
   mv "$tmp" "$STATE_FILE"
 }
 

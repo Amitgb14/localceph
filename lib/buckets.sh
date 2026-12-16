@@ -115,9 +115,24 @@ s3_req() {
 
 s3_err_code() { sed -n 's:.*<Code>\([^<]*\)</Code>.*:\1:p' <<<"$S3_BODY"; }
 
-# radosgw-admin, on a monitor host in multi-host mode.
-admin_rgw() {
-  if ((MULTI)); then mon_run rgwadmin "$@" </dev/null; else rgwadmin_cmd "$@" </dev/null; fi
+# Quota changes, run where radosgw-admin is. Each op is
+# scope|target|max_size|max_objects (-1: no limit), or scope|target|off.
+# Prints "scope|target ok" or "scope|target fail" per op.
+quota_ops() {
+  local op scope target size objs f
+  for op in "$@"; do
+    IFS='|' read -r scope target size objs <<<"$op"
+    [[ $scope == bucket ]] && f=(--bucket="$target") || f=(--uid="$target")
+    if [[ $size == off ]]; then
+      if rgwadmin_cmd quota disable --quota-scope="$scope" "${f[@]}" >>"$LOG" 2>&1 </dev/null; then
+        echo "$scope|$target ok"; else echo "$scope|$target fail"; fi
+    elif rgwadmin_cmd quota set --quota-scope="$scope" "${f[@]}" --max-size="$size" --max-objects="$objs" >>"$LOG" 2>&1 </dev/null &&
+        rgwadmin_cmd quota enable --quota-scope="$scope" "${f[@]}" >>"$LOG" 2>&1 </dev/null; then
+      echo "$scope|$target ok"
+    else
+      echo "$scope|$target fail"
+    fi
+  done
 }
 
 # ----------------------------------------------------------- apply ---
@@ -132,43 +147,43 @@ lc_xml() { # <expire days> <noncurrent days>
   echo "$r</Rule></LifecycleConfiguration>"
 }
 
-# apply_bucket <spec>: create it and match the config. Sets BUCKET_DESC;
-# returns 1 (after a warning) when part of it failed.
+# apply_bucket <spec>: create it and set versioning and lifecycle over S3.
+# Its quota change goes to QUOTA_OPS (QUOTA_DESC/QUOTA_KEY by op), for one
+# radosgw-admin batch after every bucket. Appends to BUCKET_NAMES and sets
+# BDESC[name]; warns about what failed.
 apply_bucket() {
-  bucket_spec "$1" || { warn "buckets: $B_ERR."; return 1; }
-  local b=$B_NAME k desc=() ok=0
+  bucket_spec "$1" || { warn "buckets: $B_ERR."; return 0; }
+  local b=$B_NAME k desc=()
+  BUCKET_NAMES+=("$b")
   s3_req PUT "/$b"
   case $S3_CODE in
     200) ;;
     409)
       warn "Bucket $b belongs to another S3 user ($(s3_err_code)): left as it is."
-      BUCKET_DESC="$b (not ours)"
-      return 1 ;;
+      BDESC[$b]="not ours"
+      return 0 ;;
     *)
       warn "Could not create bucket $b: HTTP $S3_CODE $(s3_err_code) (see $LOG)."
-      BUCKET_DESC="$b (failed)"
-      return 1 ;;
+      BDESC[$b]="failed"
+      return 0 ;;
   esac
 
-  # Quota.
+  # Quota (applied later, with the others).
   k=$(bucket_state_key "$b" quota)
+  local op=''
   if [[ -n $B_QUOTA || -n $B_OBJECTS ]]; then
-    if admin_rgw quota set --quota-scope=bucket --bucket="$b" \
-        --max-size="${B_QUOTA:--1}" --max-objects="${B_OBJECTS:--1}" >>"$LOG" 2>&1 &&
-        admin_rgw quota enable --quota-scope=bucket --bucket="$b" >>"$LOG" 2>&1; then
-      state_set "$k" 1
-      [[ -n $B_QUOTA ]] && desc+=("quota $B_QUOTA_H")
-      [[ -n $B_OBJECTS ]] && desc+=("max $B_OBJECTS objects")
-    else
-      warn "Could not set the quota of bucket $b (see $LOG)."; ok=1
-    fi
+    op="bucket|$b|${B_QUOTA:--1}|${B_OBJECTS:--1}"
+    local qd=()
+    [[ -n $B_QUOTA ]] && qd+=("quota $B_QUOTA_H")
+    [[ -n $B_OBJECTS ]] && qd+=("max $B_OBJECTS objects")
+    QUOTA_DESC[$op]=$(IFS=,; echo "${qd[*]}" | sed 's/,/, /g')
+    QUOTA_KEY[$op]="$k 1"
   elif [[ $(state_get "$k") == 1 ]]; then
-    if admin_rgw quota disable --quota-scope=bucket --bucket="$b" >>"$LOG" 2>&1; then
-      state_set "$k" 0; desc+=("quota removed")
-    else
-      warn "Could not remove the quota of bucket $b (see $LOG)."; ok=1
-    fi
+    op="bucket|$b|off"
+    QUOTA_DESC[$op]="quota removed"
+    QUOTA_KEY[$op]="$k 0"
   fi
+  [[ -n $op ]] && QUOTA_OPS+=("$op")
 
   # Versioning: cannot be turned off once on, only suspended.
   k=$(bucket_state_key "$b" ver)
@@ -180,7 +195,7 @@ apply_bucket() {
       state_set "$k" "$B_VER"
       if ((B_VER)); then desc+=(versioning); else desc+=("versioning suspended"); fi
     else
-      warn "Could not set versioning on bucket $b: HTTP $S3_CODE $(s3_err_code)."; ok=1
+      warn "Could not set versioning on bucket $b: HTTP $S3_CODE $(s3_err_code)."
     fi
   fi
 
@@ -193,58 +208,65 @@ apply_bucket() {
       [[ -n $B_EXPIRE ]] && desc+=("expire ${B_EXPIRE}d")
       [[ -n $B_NONCUR ]] && desc+=("old versions ${B_NONCUR}d")
     else
-      warn "Could not set the lifecycle of bucket $b: HTTP $S3_CODE $(s3_err_code)."; ok=1
+      warn "Could not set the lifecycle of bucket $b: HTTP $S3_CODE $(s3_err_code)."
     fi
   elif [[ $(state_get "$k") == 1 ]]; then
     s3_req DELETE "/$b?lifecycle"
     if [[ $S3_CODE == 204 || $S3_CODE == 200 || $S3_CODE == 404 ]]; then
       state_set "$k" 0; desc+=("lifecycle removed")
     else
-      warn "Could not remove the lifecycle of bucket $b: HTTP $S3_CODE $(s3_err_code)."; ok=1
+      warn "Could not remove the lifecycle of bucket $b: HTTP $S3_CODE $(s3_err_code)."
     fi
   fi
-  BUCKET_DESC=$b
-  ((${#desc[@]})) && BUCKET_DESC+=" ($(IFS=,; echo "${desc[*]}" | sed 's/,/, /g'))"
-  return "$ok"
+  BDESC[$b]=$(IFS=,; echo "${desc[*]}" | sed 's/,/, /g')
 }
 
-# The s3_user's quota over all its buckets.
-apply_s3_quota() {
-  local u q
+# The up step: buckets, then every quota in one radosgw-admin batch (on
+# several hosts each radosgw-admin call is an SSH round trip). Sets
+# BUCKETS_SUMMARY.
+setup_buckets() {
+  local spec specs=() op res u q made=() b d
+  BUCKET_NAMES=() QUOTA_OPS=()
+  declare -gA BDESC=() QUOTA_DESC=() QUOTA_KEY=()
+  mapfile -t specs < <(bucket_list)
+  for spec in "${specs[@]}"; do apply_bucket "$spec"; done
+
+  # The s3_user's quota over all its buckets.
   u=$(state_get s3_user)
-  S3Q_DESC=''
+  op=''
   if [[ -n $C_s3_quota ]]; then
     q=$(numfmt --from=iec "${C_s3_quota^^}")
-    if admin_rgw quota set --quota-scope=user --uid="$u" --max-size="$q" --max-objects=-1 >>"$LOG" 2>&1 &&
-        admin_rgw quota enable --quota-scope=user --uid="$u" >>"$LOG" 2>&1; then
-      state_set s3_quota_set 1
-      S3Q_DESC="user $u quota $C_s3_quota"
-    else
-      warn "Could not set the quota of S3 user $u (see $LOG)."
-    fi
+    op="user|$u|$q|-1"
+    QUOTA_DESC[$op]="user $u quota $C_s3_quota"
+    QUOTA_KEY[$op]="s3_quota_set 1"
   elif [[ $(state_get s3_quota_set) == 1 ]]; then
-    if admin_rgw quota disable --quota-scope=user --uid="$u" >>"$LOG" 2>&1; then
-      state_set s3_quota_set 0
-      S3Q_DESC="user $u quota removed"
-    else
-      warn "Could not remove the quota of S3 user $u (see $LOG)."
-    fi
+    op="user|$u|off"
+    QUOTA_DESC[$op]="user $u quota removed"
+    QUOTA_KEY[$op]="s3_quota_set 0"
   fi
-}
+  [[ -n $op ]] && QUOTA_OPS+=("$op")
 
-# The up step. Prints its summary.
-setup_buckets() {
-  local spec made=() n=0
-  local specs=()
-  mapfile -t specs < <(bucket_list)
-  for spec in "${specs[@]}"; do
-    BUCKET_DESC=''
-    apply_bucket "$spec" || true
-    [[ -n $BUCKET_DESC ]] && made+=("$BUCKET_DESC")
-    n=$((n + 1))
+  declare -A qdone=()
+  if ((${#QUOTA_OPS[@]})); then
+    if ((MULTI)); then res=$(mon_run quotas "${QUOTA_OPS[@]}" </dev/null 2>>"$LOG" || true)
+    else res=$(quota_ops "${QUOTA_OPS[@]}"); fi
+    for op in "${QUOTA_OPS[@]}"; do
+      local id=${op%|*|*}; [[ $op == *'|off' ]] && id=${op%|off}
+      if grep -qxF "$id ok" <<<"$res"; then
+        state_set ${QUOTA_KEY[$op]}
+        qdone[$id]=${QUOTA_DESC[$op]}
+      else
+        warn "Could not change the quota of ${id/|/ } (see $LOG)."
+      fi
+    done
+  fi
+
+  for b in "${BUCKET_NAMES[@]}"; do
+    d=${qdone[bucket|$b]:-}
+    [[ -n ${BDESC[$b]:-} ]] && d+=${d:+, }${BDESC[$b]}
+    made+=("$b${d:+ ($d)}")
   done
-  apply_s3_quota
-  [[ -n $S3Q_DESC ]] && made+=("$S3Q_DESC")
+  [[ -n ${qdone[user|$u]:-} ]] && made+=("${qdone[user|$u]}")
   BUCKETS_SUMMARY=$( ((${#made[@]})) && printf '%s; ' "${made[@]}" | sed 's/; $//')
   [[ -n $BUCKETS_SUMMARY ]] || BUCKETS_SUMMARY="nothing to change"
 }
@@ -258,20 +280,33 @@ BUCKET_TABLE_PY='
 import json, subprocess, sys
 def adm(*a):
     return json.loads(subprocess.check_output(("radosgw-admin",) + a, stderr=subprocess.DEVNULL) or b"null")
-lc = {}
-try:
-    for e in adm("lc", "list") or []:
-        p = e.get("bucket", "").split(":")
-        if len(p) > 1: lc[p[1]] = e.get("status", "")
-except Exception:
-    pass
+def lifecycle(b):
+    # "lc list" keeps buckets whose lifecycle was removed: ask each bucket.
+    # A bucket with no lifecycle prints nothing (exit 254).
+    r = subprocess.run(["radosgw-admin", "lc", "get", "--bucket", b], capture_output=True)
+    if not r.stdout.strip():
+        return "-" if r.returncode in (0, 254) else "?"
+    try:
+        rules = json.loads(r.stdout).get("rule_map", [])
+    except Exception:
+        return "?"
+    out = []
+    for r in rules:
+        r = r.get("rule", {})
+        if r.get("status") != "Enabled": continue
+        e = r.get("expiration", {}).get("days")
+        n = r.get("noncur_expiration", {}).get("days")
+        if e: out.append("expire %sd" % e)
+        if n: out.append("old versions %sd" % n)
+        if not e and not n: out.append("rule " + r.get("id", "?"))
+    return ", ".join(out) or "-"
 for d in adm("bucket", "stats") or []:
     u = d.get("usage", {}).get("rgw.main", {})
     q = d.get("bucket_quota", {})
     on = q.get("enabled")
     print("\t".join(str(x) for x in (d["bucket"], d.get("owner", ""), u.get("num_objects", 0), u.get("size", 0),
         q.get("max_size", -1) if on else -1, q.get("max_objects", -1) if on else -1,
-        d.get("versioning", "off"), lc.get(d["bucket"], "-"))))
+        d.get("versioning", "off"), lifecycle(d["bucket"]))))
 if len(sys.argv) > 1 and sys.argv[1]:
     try:
         q = adm("user", "info", "--uid", sys.argv[1]).get("user_quota", {})
@@ -286,7 +321,7 @@ bucket_table() { # [uid]
   rt exec -i "$m" python3 -c "$BUCKET_TABLE_PY" "${1:-}" </dev/null
 }
 
-human_bytes() { if (($1 < 0)); then echo -; else numfmt --to=iec --suffix=B "$1"; fi; }
+human_bytes() { if (($1 < 0)); then echo -; else numfmt --to=iec "$1"; fi; }
 
 cmd_buckets() {
   local rows uid
@@ -300,13 +335,15 @@ cmd_buckets() {
     [[ -n $(running_mon) ]] || DIE_CODE=$EX_DOWN die "No monitor is running." "$0 up"
     rows=$(bucket_table "$uid")
   fi
-  local name owner objs bytes qb qo ver lc uq=-1
+  local name owner objs bytes qb qo ver lc uq
+  uq=$(awk -F'\t' '$1 == "#user" {print $3}' <<<"$rows")
+  uq=${uq:--1}
   if ((OPT_JSON)); then
     local first=1
     printf '{"buckets":['
     while IFS=$'\t' read -r name owner objs bytes qb qo ver lc; do
       [[ -n $name ]] || continue
-      if [[ $name == '#user' ]]; then uq=$objs; continue; fi
+      [[ $name == '#user' ]] && continue
       ((first)) || printf ','
       first=0
       printf '{"name":%s,"owner":%s,"objects":%s,"bytes":%s,"quota_bytes":%s,"quota_objects":%s,"versioning":%s,"lifecycle":%s}' \
@@ -321,12 +358,12 @@ cmd_buckets() {
     printf 'BUCKET\tOWNER\tOBJECTS\tSIZE\tQUOTA\tVERSIONING\tLIFECYCLE\n'
     while IFS=$'\t' read -r name owner objs bytes qb qo ver lc; do
       [[ -n $name ]] || continue
-      if [[ $name == '#user' ]]; then uq=$objs; continue; fi
+      [[ $name == '#user' ]] && continue
       local q=''
       ((qb >= 0)) && q=$(human_bytes "$qb")
       ((qo >= 0)) && q+="${q:+, }$qo objects"
       printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$name" "$owner" "$objs" "$(human_bytes "$bytes")" "${q:--}" "$ver" \
-        "$( [[ $lc == - ]] && echo - || echo "on (${lc,,})")"
+        "$lc"
     done <<<"$rows"
   } | column -t -s $'\t'
   ((uq >= 0)) && printf '\nS3 user %s: quota %s over all its buckets\n' "$uid" "$(human_bytes "$uq")"

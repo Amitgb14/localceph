@@ -73,6 +73,7 @@ Example output (each step shows how long it took, and the last line the total):
 | `info [--json]` | Show endpoints and S3 keys. |
 | `wait [--timeout N]` | Wait until `HEALTH_OK` (default 300s). |
 | `ceph <args>` | Run a ceph command, e.g. `./localceph.sh ceph osd tree`. |
+| `buckets [--json]` | List S3 buckets with their size, quota, versioning and lifecycle. |
 | `shell` | Open a shell with the ceph tools (`ceph`, `rados`, `rbd`, `radosgw-admin`). |
 | `logs <daemon>` | Show a daemon's log, e.g. `./localceph.sh logs osd.0 -f`. |
 | `stop` / `kill` / `start` / `restart <daemon>` | Failure testing (see below). |
@@ -552,6 +553,8 @@ rgw_lb      = true              # one S3 address (port 7480) in front of every R
 pools       = rbd:rbd, data     # created on up; name or name:application
                                 # add :ec or :ec=4+2 for erasure coding
 rgw_data_pool = ec              # S3 object data erasure coded (new clusters)
+buckets     = models:quota=50G, logs:expire=7   # S3 buckets made on up
+s3_quota    = 100G              # most data the S3 user may hold
 ```
 
 Other environment variables: `FORCE=1` erases disks that have data and skips
@@ -583,6 +586,41 @@ rgw_data_pool = ec          # S3 object data (the bucket index stays replicated)
   for S3 data, set `rgw_data_pool` before the first `up`.
 - `remove-host` refuses to leave fewer hosts than an EC pool's k+m (unless
   `FORCE=1`), and changing `pool_size` leaves EC pools alone.
+
+## S3 buckets, quotas and lifecycle
+
+`up` can create S3 buckets and keep their quota, versioning and lifecycle
+as the config says:
+
+```ini
+buckets  = models:quota=50G, logs:expire=7, backups:versioning:noncurrent=30, uploads:objects=100000
+s3_quota = 100G          # most data the S3 user may hold over all its buckets
+```
+
+| Option | Effect |
+|---|---|
+| `quota=SIZE` | Uploads that would take the bucket over SIZE fail (HTTP 403). |
+| `objects=N` | Uploads that would take the bucket over N objects fail. |
+| `expire=DAYS` | Objects are deleted DAYS days after they were written. |
+| `versioning` | Overwritten and deleted objects keep their old versions. |
+| `noncurrent=DAYS` | Old versions are deleted DAYS days after they were replaced (needs `versioning`). |
+
+- The buckets belong to `s3_user` (the keys in the env file). A bucket
+  with a lifecycle also drops unfinished multipart uploads after 7 days.
+- Change an option and run `up` again to apply it. Removing an option
+  undoes it (versioning can only be suspended, an S3 rule), but only
+  if localceph set it: a lifecycle or quota you set yourself, with the
+  aws CLI for example, is kept.
+- A bucket taken out of the list is left as it is, with its data:
+  localceph never deletes a bucket.
+- `./localceph.sh buckets` lists every bucket with its size, quota,
+  versioning and lifecycle rules (`--json` for scripts).
+- Ceph runs lifecycle rules once a day, at night. To test them, set
+  `lifecycle_day = 60`: a "day" then lasts 60 seconds, and the rules run
+  all the time (RGW restarts to apply it; the `production` profile refuses
+  it). Remove it and run `up` to go back to real days.
+- Requests are signed by `curl` (7.75 or newer); `check` fails if yours
+  is older.
 
 ## OSD storage
 
