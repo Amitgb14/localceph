@@ -28,6 +28,9 @@ cd localceph-0.0.1
 ./localceph.sh version
 ```
 
+`localceph.sh` needs the `lib/` folder next to it. To run it from your PATH,
+symlink it rather than copying it: `ln -s "$PWD/localceph.sh" ~/.local/bin/`.
+
 From a git checkout, the command line works as is; the web UI must be built
 once (Node 20+): `cd ui && npm ci && npm run build`. `./release.sh` builds the
 tarball into `release/`.
@@ -158,8 +161,8 @@ cluster_network = 10.0.0.0/24   # optional: replication on a separate network
   controller with a key (`ssh-copy-id`; the host key must already be
   known). As a non-root user, `sudo -n` must work (`ssh_sudo = auto|true|false`).
   The controller needs only bash and ssh, and can be one of the hosts.
-- **What happens:** localceph copies itself and a per-host config to
-  `~/.localceph/` on each host, and runs each step on every host in parallel.
+- **What happens:** localceph copies itself (`localceph.sh` and its `lib/`
+  folder) and a per-host config to `~/.localceph/` on each host, and runs each step on every host in parallel.
   Daemons are named after the host: `mon.node1`, `mgr.node1`, `rgw.node1.0`.
 - **Data placement:** pools default to 3 copies (fewer if fewer hosts have
   OSDs), and CRUSH keeps each copy on a different host.

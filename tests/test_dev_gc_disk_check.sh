@@ -12,10 +12,9 @@ TMP=$(mktemp -d)
 cleanup() { rm -rf "$TMP"; }
 trap cleanup EXIT
 
-# Load every function, but not the final 'main "$@"'.
-grep -qx 'main "$@"' "$SCRIPT" || { echo "localceph.sh no longer ends in main \"\$@\""; exit 1; }
+# Load every function (localceph.sh and lib/); sourced, it runs no command.
 # shellcheck disable=SC1090
-source <(sed '/^main "\$@"$/d' "$SCRIPT")
+source "$SCRIPT"
 set +eE
 trap - ERR
 trap cleanup EXIT
