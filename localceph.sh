@@ -636,6 +636,37 @@ check_inputs() {
   fi
 }
 
+# check_file_space <new image files>: image files are sparse, so a cluster
+# starts small and fills the host disk as data is written. Count what the
+# existing files can still grow by plus the new ones, and compare with the
+# free space and with the monitor's low-space warning (mon_data_avail_warn:
+# the monitor shares this disk, and warns MON_DISK_LOW below that %).
+check_file_space() {
+  local newfiles=$1 f grow=0 size used total avail need left pct warn_pct=30
+  [[ $PROFILE == dev ]] && warn_pct=10
+  mkdir -p "$DATA_DIR" 2>/dev/null || true
+  read -r total avail < <(df -B1 --output=size,avail "$DATA_DIR" 2>/dev/null | tail -n 1) || return 0
+  [[ -n ${avail:-} ]] || return 0
+  while IFS= read -r f; do
+    read -r size used < <(stat -c '%s %b %B' "$f" 2>/dev/null | awk '{print $1, $2 * $3}') || continue
+    if ((size > used)); then grow=$((grow + size - used)); fi
+  done < <(find "$DATA_DIR/osd" -maxdepth 2 -name block -type f 2>/dev/null)
+  need=$((grow + (newfiles > 0 ? newfiles : 0) * OSD_SIZE_BYTES))
+  left=$((avail - need))
+  pct=$((total > 0 ? left * 100 / total : 100))
+  local h_need h_avail
+  h_need=$(numfmt --to=iec "$need"); h_avail=$(numfmt --to=iec "$avail")
+  if ((left < 0)); then
+    chk WARN "disk space" "image files may grow by $h_need more, only $h_avail free: OSDs would stop when the disk fills" \
+      "free space, or lower osd_size (new OSDs) / purge and recreate smaller"
+  elif ((pct <= warn_pct)); then
+    chk WARN "disk space" "image files may grow by $h_need of $h_avail free, leaving ${pct}%: at ${warn_pct}% or less the monitor reports MON_DISK_LOW" \
+      "free space, or lower osd_size"
+  else
+    chk PASS "disk space" "image files may grow by $h_need, $h_avail free"
+  fi
+}
+
 check_devices() {
   mapfile -t DEVICES < <(osd_devices)
   mapfile -t DB_DEVICES < <(split_list "$C_osd_db_devices")
@@ -868,15 +899,7 @@ run_host_checks() {
       chk FAIL "osd storage" "$nfile of $C_osd OSDs would use image files" "list one disk per OSD in osd_devices, or use --profile dev"
     else
       chk PASS "osd storage" "$nfile OSDs on $C_osd_size image files"
-      local need avail newfiles=$((C_osd - have - ${#DEVICES[@]}))
-      if ((newfiles > 0)); then
-        mkdir -p "$DATA_DIR" 2>/dev/null || true
-        need=$((newfiles * OSD_SIZE_BYTES))
-        avail=$(df -B1 --output=avail "$DATA_DIR" 2>/dev/null | tail -n 1)
-        if [[ -n $avail ]] && ((avail < need)); then
-          chk WARN "disk space" "image files may grow to $(numfmt --to=iec "$need"), $(numfmt --to=iec "$avail") free" "free space, or lower osd_size"
-        fi
-      fi
+      check_file_space $((C_osd - have - ${#DEVICES[@]}))
     fi
   elif ((C_osd > 0)); then
     chk PASS "osd storage" "$C_osd OSDs on disks"
@@ -1087,6 +1110,11 @@ write_ceph_conf() {
     if [[ $PROFILE == dev ]]; then
       echo "mon_max_pg_per_osd = 1000"
       echo "mon_data_avail_warn = 10"
+      # RGW frees deleted S3 data only after 2h by default (garbage
+      # collection), so rewriting test data fills small OSDs. Free it
+      # after 5 minutes instead.
+      echo "rgw_gc_obj_min_wait = 300"
+      echo "rgw_gc_processor_period = 300"
     fi
     echo
     local kv
