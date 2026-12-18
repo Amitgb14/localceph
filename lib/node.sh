@@ -187,6 +187,8 @@ cmd_node() {
       bucket_table "$@" ;;
     quotas)
       quota_ops "$@" ;;
+    racks)
+      apply_racks "$@" ;;
     ssd-classes)
       set_ssd_classes; echo ok ;;
     ceph)
