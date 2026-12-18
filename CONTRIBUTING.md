@@ -34,8 +34,36 @@ also Node 20+ and python3.
 
 ### The script
 
-Everything is in one bash file, `localceph.sh`. Find a command's code by
-searching for `cmd_<name>`, for example `cmd_up` or `cmd_bench`.
+`localceph.sh` is a small entry file. It loads the files in `lib/`, in the
+order listed in `LOCALCEPH_PARTS`, then runs the command. Each file holds
+one area:
+
+| File | What it holds |
+| --- | --- |
+| `output.sh` | Output, logging, steps and the error trap |
+| `config.sh` | Settings: defaults, profiles, layouts, reading `localceph.conf` |
+| `runtime.sh` | State file, podman/docker, starting daemons |
+| `helpers.sh` | Small helpers: names, addresses, OSD sizes |
+| `checks.sh` | Input checks and the pre-flight check |
+| `daemons.sh` | `ceph.conf`, creating each daemon (MON, MGR, OSD, RGW), health |
+| `up.sh` | `up` on one host, and the info it prints |
+| `json.sh` | `status`, and JSON output for `status` and `info` |
+| `control.sh` | Failure testing on one host: `stop`, `start`, `restart`, `kill` |
+| `node.sh` | Multi-host: what each host runs (`_node` actions) |
+| `multi.sh` | Multi-host controller: `check`, `up`, `status`, `down`, `purge`, `remove-host` |
+| `bench.sh` | Benchmarks and saved results |
+| `multi-qa.sh` | Multi-host failure testing, logs and `collect` |
+| `multi-bench.sh` | Multi-host benchmarks |
+| `collect.sh` | The bug-report bundle |
+| `commands.sh` | `profiles`, `down`, `purge`, `logs`, `ceph`, `shell`, `init`, help text |
+| `config-edit.sh` | `config` and `add-host` |
+| `hosts.sh` | `probe`, `ssh-setup`, `ui` |
+| `main.sh` | Option parsing and the command dispatcher |
+
+Find a command's code by searching for `cmd_<name>`, for example
+`grep -n cmd_up lib/*.sh`. Files only define functions and settings;
+nothing runs until `main`. A new area goes in a new file: add it to
+`LOCALCEPH_PARTS`, and `release.sh` and multi-host `up` ship it too.
 
 ### The web UI
 
@@ -58,9 +86,10 @@ each with `bash tests/<file>.sh`. They load the script's functions without
 running a command. Most of the script has none yet, so please also test by
 hand and say how in your pull request:
 
-- **Script**: `bash -n localceph.sh`, then run what you changed against a
-  real cluster: at least `up`, `status`, and `purge`; for benchmarks, a short
-  run (`--time 10`). For error paths, check the message and the exit code.
+- **Script**: `for f in localceph.sh lib/*.sh; do bash -n "$f"; done`, then
+  run what you changed against a real cluster: at least `up`, `status`, and
+  `purge`; for benchmarks, a short run (`--time 10`). For error paths,
+  check the message and the exit code.
 - **Several hosts**: if you change multi-host code, say whether you tested
   on real machines or with simulated hosts on one machine.
 - **Web UI**: `npm run build` must pass with no errors. Check the page in

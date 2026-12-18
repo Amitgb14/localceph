@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **The script is split into `lib/` files.** `localceph.sh` is now a small
+  entry file that loads `lib/*.sh`; behaviour is unchanged. Keep `lib/` next
+  to `localceph.sh` (a symlink to it works). Multi-host `up` copies both to
+  each host, and errors name the file: `(lib/daemons.sh line 120, exit 1)`.
 - **Deleted S3 data is freed after 5 minutes** with the `dev` profile, not
   after 2 hours (`rgw_gc_obj_min_wait`, `rgw_gc_processor_period`). Rewriting
   test data no longer fills small OSDs while RGW waits. Applies when RGW

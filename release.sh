@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: Apache-2.0
-# Builds release/localceph-<version>.tar.gz: the script, the docs and the
-# prebuilt web UI, so users need neither Node nor npm.
+# Builds release/localceph-<version>.tar.gz: the script and its lib/ files,
+# the docs and the prebuilt web UI, so users need neither Node nor npm.
 set -Eeuo pipefail
 cd "$(dirname "$(realpath "$0")")"
 
 v=$(sed -n 's/^LOCALCEPH_VERSION=//p' localceph.sh)
 [[ -n $v ]] || { echo "No LOCALCEPH_VERSION in localceph.sh" >&2; exit 1; }
-bash -n localceph.sh
+for f in localceph.sh lib/*.sh; do bash -n "$f"; done
 python3 -m py_compile ui/server.py
 
 (
@@ -21,6 +21,7 @@ out=release/$name
 rm -rf "$out" "$out.tar.gz"
 mkdir -p "$out/ui"
 cp localceph.sh README.md CHANGELOG.md LICENSE "$out/"
+mkdir -p "$out/lib" && cp lib/*.sh "$out/lib/"
 mkdir -p "$out/docs" && cp docs/GUIDE.md "$out/docs/"
 cp ui/server.py "$out/ui/"
 cp -r ui/dist "$out/ui/dist"
