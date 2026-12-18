@@ -50,6 +50,7 @@ check_inputs() {
   check_rgw_tls_inputs
   check_ec_inputs
   check_bucket_inputs
+  check_rack_inputs
 }
 
 # check_file_space <new image files>: image files are sparse, so a cluster
@@ -449,7 +450,9 @@ run_layout_checks() {
     chk FAIL "rgw" "RGW needs at least one OSD" "OSD=1 or more"
   fi
   if ((osds > 0 && size > domains)); then
-    chk "$(sev)" "pool size" "$size copies but only $domains $( [[ -n ${C_hosts}${NODE} ]] && echo hosts || echo OSDs) to put them on: PGs never become clean" "add OSDs/hosts, or lower pool_size"
+    local where=OSDs
+    [[ -n ${C_hosts}${NODE} ]] && where=${FAILURE_DOMAIN:-host}s
+    chk "$(sev)" "pool size" "$size copies but only $domains $where to put them on: PGs never become clean" "add OSDs/hosts, or lower pool_size"
   elif [[ $PROFILE == production ]] && ((size < 3)); then
     chk WARN "pool size" "$size; Ceph's default and production practice is 3" "pool_size = 3"
   else

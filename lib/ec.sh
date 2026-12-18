@@ -11,10 +11,11 @@
 #                               and 'vms-data' holds the data, erasure coded
 # and rgw_data_pool = ec (or ec=K+M) makes S3 object data erasure coded.
 #
-# Chunks go to different hosts when there are at least k+m hosts with OSDs,
+# Chunks go to different racks when racks are set and there are k+m of
+# them, else to different hosts when there are at least k+m hosts with OSDs,
 # else to different OSDs (one host, or few hosts: losing a host can then
-# lose data). Ceph's default min_size is kept (k+1): with m = 1, writes stop
-# while one chunk's OSD is down, so 2+2 or 4+2 suit failure tests better.
+# lose data). Ceph's default min_size is kept: k+1, or k when m = 1, so 2+1
+# keeps writing with a chunk missing but has no spare until it is back.
 
 is_ec_spec() { [[ $1 =~ ^ec(=[0-9]+\+[0-9]+)?$ ]]; }
 
@@ -28,22 +29,24 @@ pool_spec() {
   done
 }
 
-# ec_pick <spec> <hosts with OSDs> <OSDs>: sets EC_PICK to "k m domain",
-# or fails with the reason in EC_ERR.
+# ec_pick <spec> <hosts with OSDs> <OSDs> [racks with OSDs]: sets EC_PICK
+# to "k m domain" (rack, host or osd: the widest that has k+m), or fails
+# with the reason in EC_ERR.
 ec_pick() {
-  local spec=$1 hosts=$2 osds=$3 k m n
+  local spec=$1 hosts=$2 osds=$3 racks=${4:-0} k m n
   EC_ERR='' EC_PICK=''
   if [[ $spec == ec=* ]]; then
     k=${spec#ec=}; m=${k#*+}; k=${k%+*}
     ((k >= 2)) || { EC_ERR="k must be 2 or more (got $spec)"; return 1; }
     ((m >= 1)) || { EC_ERR="m must be 1 or more (got $spec)"; return 1; }
+    if ((racks >= k + m)); then EC_PICK="$k $m rack"; return 0; fi
     if ((hosts >= k + m)); then EC_PICK="$k $m host"; return 0; fi
     if ((osds >= k + m)); then EC_PICK="$k $m osd"; return 0; fi
     EC_ERR="$spec needs $((k + m)) OSDs, the cluster has $osds"
     return 1
   fi
-  # Automatic: the widest of 4+2, 2+2, 2+1 that fits, hosts first.
-  for n in "$hosts host" "$osds osd"; do
+  # Automatic: the widest of 4+2, 2+2, 2+1 that fits, racks first, then hosts.
+  for n in "$racks rack" "$hosts host" "$osds osd"; do
     set -- $n
     if (($1 >= 6)); then EC_PICK="4 2 $2"; return 0; fi
     if (($1 >= 4)); then EC_PICK="2 2 $2"; return 0; fi
@@ -78,13 +81,19 @@ check_ec_inputs() {
     done
   done < <(pool_list)
   [[ -n $NODE ]] && return 0 # the controller checked the counts
-  local hosts=1 osds=$C_osd what name spec k m d msg
-  ((MULTI)) && hosts=$OSD_HOSTS osds=$TOT_OSD
+  local hosts=1 osds=$C_osd racks=0 what name spec k m d msg
+  ((MULTI)) && hosts=$OSD_HOSTS osds=$TOT_OSD racks=${RACKS:-0}
   while read -r what name spec; do
     [[ -n $what ]] || continue
-    ec_pick "$spec" "$hosts" "$osds" || usage_err "$what $name: $EC_ERR." "add OSDs, or use a smaller k+m"
+    ec_pick "$spec" "$hosts" "$osds" "$racks" || usage_err "$what $name: $EC_ERR." "add OSDs, or use a smaller k+m"
     read -r k m d <<<"$EC_PICK"
-    if [[ $d == osd ]] && ((hosts > 1)); then
+    if [[ $d != rack ]] && ((racks > 0)); then
+      msg="$what $name: EC $k+$m needs $((k + m)) racks with OSDs, there are $racks. Chunks go to different ${d}s instead, so losing one rack can lose data"
+      [[ $PROFILE == production ]] && usage_err "$msg." "add racks, or use a smaller k+m"
+      warn "$msg."
+    elif [[ $PROFILE == production ]] && ((m == 1)); then
+      warn "$what $name: EC $k+$m keeps writing with one chunk missing, with no spare left: a second failure loses data. m = 2 (e.g. 2+2, 4+2) keeps one."
+    elif [[ $d == osd ]] && ((hosts > 1)); then
       msg="$what $name: EC $k+$m needs $((k + m)) hosts with OSDs, there are $hosts. Chunks go to different OSDs instead, so losing one host can lose data"
       [[ $PROFILE == production ]] && usage_err "$msg." "add hosts, or use a smaller k+m"
       warn "$msg."
@@ -92,12 +101,12 @@ check_ec_inputs() {
   done < <(ec_requests)
 }
 
-# Live counts, from CRUSH: "<hosts with OSDs> <OSDs>".
+# Live counts, from CRUSH: "<hosts with OSDs> <OSDs> <racks>".
 ec_live_counts() {
   local tree
   tree=$(ceph_cmd osd tree 2>>"$LOG" </dev/null || true)
-  awk '{for (i = 1; i <= 4; i++) { if ($i == "host") h++; if ($i ~ /^osd\.[0-9]+$/) o++ }}
-       END {print h + 0, o + 0}' <<<"$tree"
+  awk '{for (i = 1; i <= 4; i++) { if ($i == "host") h++; if ($i == "rack") r++; if ($i ~ /^osd\.[0-9]+$/) o++ }}
+       END {print h + 0, o + 0, r + 0}' <<<"$tree"
 }
 
 ec_profile_name() { echo "localceph-ec-$1-$2-$3"; } # k m domain
@@ -116,17 +125,16 @@ pool_type() {
 
 # create_ec_pool <name> <spec>: sets EC_DESC ("k+m per domain").
 create_ec_pool() {
-  local name=$1 spec=$2 counts k m d prof
-  counts=$(ec_live_counts)
-  # shellcheck disable=SC2086 # two numbers
-  ec_pick "$spec" $counts || die "Pool $name: $EC_ERR." "add OSDs, or use a smaller k+m"
+  local name=$1 spec=$2 hosts osds racks k m d prof
+  read -r hosts osds racks <<<"$(ec_live_counts)"
+  ec_pick "$spec" "$hosts" "$osds" "$racks" || die "Pool $name: $EC_ERR." "add OSDs, or use a smaller k+m"
   read -r k m d <<<"$EC_PICK"
   prof=$(ec_profile_name "$k" "$m" "$d")
   if ! ceph_cmd osd erasure-code-profile get "$prof" >/dev/null 2>&1 </dev/null; then
     run ceph_cmd osd erasure-code-profile set "$prof" "k=$k" "m=$m" "crush-failure-domain=$d" </dev/null
   fi
   local pg
-  pg=$(ec_pg_num "$k" "$m" "${counts#* }")
+  pg=$(ec_pg_num "$k" "$m" "$osds")
   run ceph_cmd osd pool create "$name" "$pg" "$pg" erasure "$prof" </dev/null
   # RBD and partial writes (CephFS, librados) need overwrites; RGW does not
   # mind them. BlueStore supports them.
