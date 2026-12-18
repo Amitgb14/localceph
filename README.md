@@ -72,6 +72,7 @@ Example output (each step shows how long it took, and the last line the total):
 | `status [--json]` | Show daemons, `ceph -s` and endpoints. The exit code reflects health. |
 | `info [--json]` | Show endpoints and S3 keys. |
 | `wait [--timeout N]` | Wait until `HEALTH_OK` (default 300s). |
+| `upgrade [--to RELEASE \| --image IMAGE] [--yes]` | Rolling upgrade to a newer Ceph while the cluster keeps serving (see [Upgrading Ceph](#upgrading-ceph)). |
 | `ceph <args>` | Run a ceph command, e.g. `./localceph.sh ceph osd tree`. |
 | `buckets [--json]` | List S3 buckets with their size, quota, versioning and lifecycle. |
 | `shell` | Open a shell with the ceph tools (`ceph`, `rados`, `rbd`, `radosgw-admin`). |
@@ -171,8 +172,48 @@ cluster_network = 10.0.0.0/24   # optional: replication on a separate network
   `status --json`. Failure testing and `collect` are described in their
   sections below.
 - **Per-host settings:** `<host>.osd_devices`, `.osd_db_devices`,
-  `.osd_cpus`, `.data_dir`, `.mon`, `.mgr`, `.osd`, `.rgw`.
-- **Changing hosts:** see the next section.
+  `.osd_cpus`, `.data_dir`, `.mon`, `.mgr`, `.osd`, `.rgw`, `.rack`.
+- **Changing hosts:** see the next sections.
+
+### Racks
+
+With hosts in racks, each copy of the data goes to a different rack, so a
+whole rack (its power or its switch) can fail:
+
+```ini
+hosts    = n1=10.0.1.11, n2=10.0.1.12, n3=10.0.2.11, n4=10.0.2.12, n5=10.0.3.11, n6=10.0.3.12
+per_host = mon=0 mgr=0 osd=4 rgw=0
+n1.mon = 1
+n3.mon = 1
+n5.mon = 1
+racks    = r1: n1 n2, r2: n3 n4, r3: n5 n6
+# n7.rack = r1                  # one host, or with add-host n7=... --rack r1
+```
+
+- `up` puts each host under its rack in CRUSH, then makes every replicated
+  pool keep one copy per rack, and makes that the default, so pools made
+  later (RGW's own, for example) do too. `status` shows each host's rack.
+- Erasure-coded pools made after that put one chunk per rack when there
+  are k+m racks (`ec` picks 2+1 with 3 racks, 2+2 with 4, 4+2 with 6). With
+  fewer racks, chunks go per host, and `check` warns that losing a rack
+  can lose data (`production` refuses). A pool made before racks keeps its
+  own placement.
+- `check` fails when a host with OSDs has no rack, or when `pool_size` is
+  more than the racks. It warns when racks differ a lot in size: with one
+  copy per rack, the smallest rack fills first. `production` needs 3 racks.
+- `pool_size = auto` follows the racks (up to 3).
+- Failure testing: `./localceph.sh stop rack:r1` stops every daemon in the
+  rack, and `start rack:r1` brings it back.
+- `remove-host` takes the host out of `racks` too, and refuses when the
+  racks left cannot hold every copy or chunk.
+- Taking `racks` out of the config and running `up` puts the hosts back
+  under the root, and copies go per host again.
+- Changing racks on a cluster with data moves that data: Ceph does it in
+  the background (`status` shows progress).
+
+To try it on one machine, give each simulated host its own 127.0.0.x
+address (rootless podman: `ssh_sudo = false`), e.g. `hosts = n1=127.0.0.2,
+n2=127.0.0.3, ...`, with `osd_size = 4G`.
 
 ### Adding and removing hosts
 
@@ -580,8 +621,11 @@ rgw_data_pool = ec          # S3 object data (the bucket index stays replicated)
 - An RBD pool on EC (`vms:rbd:ec`) keeps image metadata in the replicated
   pool `vms` and the data in `vms-data`, which is set as its default data
   pool: `rbd create vms/disk1 --size 10G` just works.
-- Writes need k+1 chunks (Ceph's default `min_size`): with m = 1, writes stop
-  while one chunk's OSD is down. Use m = 2 for failure tests.
+- Ceph keeps writing while k+1 chunks are there (`min_size`), or k when
+  m = 1. So 2+1 keeps working with a rack, host or OSD down, but with no
+  spare chunk until it is back: a second failure then loses what was
+  written meanwhile. m = 2 (2+2, 4+2) keeps one spare; `production` warns
+  about m = 1.
 - A pool cannot change type. `up` keeps an existing pool as it is and warns;
   for S3 data, set `rgw_data_pool` before the first `up`.
 - `remove-host` refuses to leave fewer hosts than an EC pool's k+m (unless
@@ -621,6 +665,40 @@ s3_quota = 100G          # most data the S3 user may hold over all its buckets
   it). Remove it and run `up` to go back to real days.
 - Requests are signed by `curl` (7.75 or newer); `check` fails if yours
   is older.
+
+## Upgrading Ceph
+
+```bash
+./localceph.sh upgrade --to umbrella     # or --image quay.io/ceph/ceph:v21.2.0
+```
+
+The cluster keeps serving while localceph restarts each daemon on the new
+image, in the order Ceph's release notes give for clusters it does not
+manage itself:
+
+1. **Checks:** every PG active+clean (it waits up to 2 minutes for that),
+   the new image downloaded on every host, and the step allowed: forward
+   only, at most two releases (squid → umbrella is fine).
+2. `noout`, so restarting OSDs do not start data moving.
+3. **Monitors** one at a time, each back in quorum before the next.
+4. **Managers**, standbys first, the active one last.
+5. **OSDs** one host at a time (one OSD at a time on one host), each once
+   `ceph osd ok-to-stop` agrees, and every PG active again before the next.
+6. **RGWs** one at a time; with `rgw_lb`, the balancer sends requests to
+   the others meanwhile.
+7. `require-osd-release` the new release, `noout` off, and the config's
+   `version` updated so a new cluster starts on it too.
+
+A daemon's data stays on its host; only its container is made again. If
+the upgrade stops halfway (Ctrl-C, a host down), `up` refuses to run, and
+`./localceph.sh upgrade` continues where it stopped. With pools of one copy
+(`pool_size = 1`), restarting the OSD makes data unavailable for a few
+seconds: `dev` goes ahead with a warning, other profiles need `FORCE=1`.
+
+Tested with S3 requests every half second through the balancer: squid →
+umbrella on 4 hosts, and squid → tentacle interrupted and continued, with
+no failed request after the balancer retry fix (HAProxy retries a refused
+connection on another RGW).
 
 ## OSD storage
 
@@ -699,7 +777,8 @@ Both take effect at the next `up` (the RGWs restart; data is kept).
   namespaced yet. (Containers of a multi-host cluster carry the host name.)
 - On one host you can add daemons, but not remove them. Use `purge` and then
   `up`. On several hosts, `remove-host` removes a whole host.
-- No upgrades between releases. Use `purge` and then `up` with the new `VERSION`.
+- `upgrade` moves forward only (Ceph cannot downgrade), at most two
+  releases at a time. Tested squid → tentacle → umbrella on simulated hosts.
 - Several hosts: tested with simulated hosts on one machine (loopback
   addresses), not yet across real machines.
 - The S3 balancer (`rgw_lb`) is one HAProxy on one host: if that host goes

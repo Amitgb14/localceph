@@ -22,7 +22,7 @@ multi_daemons() {
 # Output "<host index> <name>" per line.
 multi_resolve() {
   local all a out=''
-  (($# > 0)) || usage_err "Which daemon?" "e.g. osd.3, mon.node2, rgw.node1.0, a type like 'osd', host:node2, or 'all' (see: $0 status)"
+  (($# > 0)) || usage_err "Which daemon?" "e.g. osd.3, mon.node2, rgw.node1.0, a type like 'osd', host:node2, rack:r1, or 'all' (see: $0 status)"
   all=$(multi_daemons)
   for a in "$@"; do
     local m=''
@@ -34,6 +34,14 @@ multi_resolve() {
         for i in "${!HOST_NAMES[@]}"; do [[ ${HOST_NAMES[$i]} == "$h" ]] && idx=$i; done
         [[ -n $idx ]] || usage_err "No host named '$h'." "hosts: ${HOST_NAMES[*]}"
         m=$(awk -v i="$idx" '$1 == i {print $1, $2}' <<<"$all") ;;
+      rack:*)
+        local r=${a#rack:} rh idxs=' ' i
+        ((${#RACK_NAMES[@]})) || usage_err "This cluster has no racks." "set racks in the config"
+        [[ " ${RACK_NAMES[*]} " == *" $r "* ]] || usage_err "No rack named '$r'." "racks: ${RACK_NAMES[*]}"
+        for rh in $(rack_hosts "$r"); do
+          for i in "${!HOST_NAMES[@]}"; do [[ ${HOST_NAMES[$i]} == "$rh" ]] && idxs+="$i "; done
+        done
+        m=$(awk -v l="$idxs" 'index(l, " " $1 " ") {print $1, $2}' <<<"$all") ;;
       *)               m=$(awk -v n="$a" '$2 == n {print $1, $2}' <<<"$all")
                        [[ -n $m ]] || usage_err "No daemon named $a." "see: $0 status" ;;
     esac
@@ -118,7 +126,7 @@ cmd_logs_multi() {
   local name=$1; shift
   local m
   m=$(multi_resolve "$name") || exit $?
-  [[ $name != @(all|mon|mgr|osd|rgw|host:*) && $(wc -l <<<"$m") == 1 ]] || usage_err "logs shows one daemon, e.g. $0 logs osd.3"
+  [[ $name != @(all|mon|mgr|osd|rgw|host:*|rack:*) && $(wc -l <<<"$m") == 1 ]] || usage_err "logs shows one daemon, e.g. $0 logs osd.3"
   node_run "${m%% *}" logs "${m#* }" "$@"
 }
 

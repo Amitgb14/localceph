@@ -2,6 +2,33 @@
 
 ## Unreleased
 
+- **Rolling upgrades.** `upgrade --to RELEASE` (or `--image`) moves a
+  running cluster to a newer Ceph while it keeps serving: monitors one at
+  a time, managers (standbys first), OSDs one host at a time after
+  `ok-to-stop` with every PG active again before the next, then RGWs;
+  `noout` during, `require-osd-release` after, and the config's `version`
+  updated. Checks first: PGs active+clean, the image on every host,
+  forward only and at most two releases. Interrupted, it continues on the
+  next `upgrade`, and `up` refuses until then. One host or several.
+- The S3 balancer retries a refused connection on another RGW (`retries
+  3`, `option redispatch`): restarting an RGW no longer fails requests
+  sent in the seconds before the health check notices.
+
+- **Racks.** `racks = r1: n1 n2, r2: n3 n4, r3: n5 n6` (or `<host>.rack`)
+  puts each host under its rack in CRUSH, and replicated pools (and new
+  ones, such as RGW's) keep one copy per rack, so a whole rack can fail.
+  Erasure-coded pools made afterwards put one chunk per rack when there
+  are k+m racks. `check` refuses hosts with OSDs and no rack, and a
+  `pool_size` above the number of racks; it warns about racks of very
+  different sizes, and `production` needs 3. `stop`/`start rack:r1` test a
+  rack failure; `add-host --rack` and `remove-host` keep `racks` in step,
+  and `remove-host` refuses to leave too few racks for the pools. Removing
+  `racks` puts the hosts back under the root. `status` shows each host's
+  rack.
+- Erasure coding docs: with m = 1 Ceph keeps writing while a chunk is
+  missing (min_size is k, not k+1 as the README said), with no spare left;
+  `production` now warns about m = 1.
+
 - **S3 buckets from the config.** `buckets = models:quota=50G,
   logs:expire=7, backups:versioning:noncurrent=30` makes `up` create each
   bucket (owned by `s3_user`) and match its quota, object limit,

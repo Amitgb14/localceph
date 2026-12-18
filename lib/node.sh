@@ -187,6 +187,21 @@ cmd_node() {
       bucket_table "$@" ;;
     quotas)
       quota_ops "$@" ;;
+    racks)
+      apply_racks "$@" ;;
+    pull)
+      # pull <image>: before an upgrade.
+      IMAGE=${1:?} ensure_image >/dev/null
+      echo "pulled $1" ;;
+    images)
+      local c
+      for c in $(our_containers); do printf '%s %s\n' "${c#"$PREFIX"-}" "$(container_image "${c#"$PREFIX"-}")"; done ;;
+    upgrade)
+      # upgrade <image> <daemon>...: put these daemons of this host on <image>.
+      (($# > 1)) || usage_err "_node upgrade <image> <daemon>..."
+      IMAGE=$1; shift
+      local n
+      for n in "$@"; do recreate_daemon "$n"; done ;;
     ssd-classes)
       set_ssd_classes; echo ok ;;
     ceph)

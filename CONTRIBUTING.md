@@ -48,6 +48,8 @@ one area:
 | `daemons.sh` | `ceph.conf`, creating each daemon (MON, MGR, OSD, RGW), health |
 | `rgw-lb.sh` | S3 over TLS (certificates) and the HAProxy balancer in front of the RGWs |
 | `ec.sh` | Erasure-coded pools: choosing k+m, profiles, creating pools from `pools` |
+| `racks.sh` | Racks: hosts in racks, CRUSH placement and the rack rule |
+| `upgrade.sh` | `upgrade`: rolling upgrade to a newer Ceph, daemon by daemon |
 | `buckets.sh` | S3 buckets from `buckets`: quotas, versioning, lifecycle, and the `buckets` command |
 | `up.sh` | `up` on one host, and the info it prints |
 | `json.sh` | `status`, and JSON output for `status` and `info` |

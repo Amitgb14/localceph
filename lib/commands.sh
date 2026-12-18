@@ -234,8 +234,12 @@ results_dir = ./localceph-results
 # ssh_sudo = auto                 # auto: sudo unless ssh_user is root
 # cluster_network = 10.0.0.0/24   # optional replication network
 # A host that differs: <host>.<setting> (osd_devices, osd_db_devices,
-# osd_cpus, data_dir, mon, mgr, osd, rgw).
+# osd_cpus, data_dir, mon, mgr, osd, rgw, rack).
 # node3.osd_devices = /dev/sdb, /dev/sdc, /dev/sdd, /dev/sde
+# Racks: copies (and erasure-coded chunks) go to different racks, so a
+# whole rack can fail. Every host with OSDs needs one; 3 racks or more for
+# 3 copies. 'stop rack:r1' stops a whole rack for failure tests.
+# racks = r1: node1 node2, r2: node3 node4, r3: node5 node6
 EOF
   info "Wrote $f"
 }
@@ -259,6 +263,7 @@ Cluster:
   status [--json] Show daemons, cluster health and endpoints
   info [--json]   Show endpoints and S3 keys
   wait [--timeout SECONDS]   Wait for HEALTH_OK (default 300s)
+  upgrade [--to RELEASE]     Rolling upgrade to a newer Ceph, keeps serving (see: upgrade --help)
   purge [--yes]   Delete the cluster and all its data
   init            Write a commented localceph.conf here
   profiles        List profiles and layouts
@@ -280,7 +285,7 @@ Tools:
                   --user U, --sudo (also allow sudo without a password there)
 
 Failure testing (daemon: osd.1, mon.b, rgw.0, mgr.a, a type like osd, or all;
-on several hosts also mon.node2, rgw.node2.0, or host:node2 for a whole host):
+on several hosts also mon.node2, rgw.node2.0, host:node2 for a whole host, or rack:r1 for every host in a rack):
   stop <daemon>...     Stop gracefully
   kill <daemon>...     Kill abruptly (SIGKILL; --signal SIG for another)
   start <daemon>...    Start again and wait until it rejoins the cluster
@@ -303,8 +308,8 @@ Other environment variables:
   PROFILE=dev|benchmark|production   LAYOUT=<name|file>
 
 Several hosts: set 'hosts' and 'per_host' in the config file (see '$0 init');
-then check, up, status, info, ceph, buckets, wait, down and purge act on every host.
-  add-host NAME=ADDR [--osd N --mon N --mgr N --rgw N --devices LIST]
+then check, up, status, info, ceph, buckets, upgrade, wait, down and purge act on every host.
+  add-host NAME=ADDR [--osd N --mon N --mgr N --rgw N --devices LIST --rack R]
                   Add it to hosts in the config, then up (--check-only: check only)
   remove-host NAME [--yes] [--timeout S]   Move its data to the other hosts,
                   then remove its daemons and wipe it (default timeout 3600s)
