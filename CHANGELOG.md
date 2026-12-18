@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **S3 over HTTPS, and one S3 address for every RGW.** `rgw_tls = true`
+  serves HTTPS on every RGW port, with your certificate (`rgw_tls_cert`,
+  `rgw_tls_key`) or one localceph makes and signs with its own CA
+  (`AWS_CA_BUNDLE` in the env file). `rgw_lb = true` puts HAProxy on port
+  7480 (`rgw_lb_port`) in front of the RGWs, skipping one that is down;
+  `AWS_ENDPOINT_URL` points at it. Works on one host and several (the
+  balancer runs on the first host with an RGW). `bench s3` uses HTTPS when
+  it is on, and `check` warns about `*.localhost` certificates.
 - **The script is split into `lib/` files.** `localceph.sh` is now a small
   entry file that loads `lib/*.sh`; behaviour is unchanged. Keep `lib/` next
   to `localceph.sh` (a symlink to it works). Multi-host `up` copies both to

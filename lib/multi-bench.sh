@@ -316,7 +316,7 @@ cmd_bench_multi() {
     s3)
       local ak sk eps wcs=() coord=${BENCH_CLIENTS[0]}
       ak=$(state_get s3_access_key); sk=$(state_get s3_secret_key)
-      eps=$(rgw_endpoints | sed 's#^http://##' | paste -sd, -)
+      eps=$(rgw_endpoints | sed -E 's#^https?://##' | paste -sd, -)
       [[ -n $eps && -n $ak ]] || usage_err "bench s3 needs RGWs." "per_host = ... rgw=1, then $0 up"
       for i in "${BENCH_CLIENTS[@]}"; do wcs+=("${HOST_ADDRS[$i]}:$WARP_CLIENT_PORT"); done
       printf '%s── starting warp clients on %s ──%s\n' "$C_BLD" "${cnames[*]}" "$C_RST"

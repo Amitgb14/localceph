@@ -10,6 +10,8 @@ json_str() {
   printf '"%s"' "$s"
 }
 
+json_str_or_null() { if [[ -n $1 ]]; then json_str "$1"; else printf null; fi; }
+
 json_list() { local o='' x; for x in "$@"; do o+=${o:+,}$(json_str "$x"); done; printf '[%s]' "$o"; }
 
 # Endpoints, S3 user and cluster identity as one JSON object's members.
@@ -21,7 +23,7 @@ json_info_members() {
     while read -r c; do [[ -n $c ]] && rgws+=("$(json_str "$c")"); done < <(rgw_endpoints)
   else
     for c in $(our_containers rgw); do
-      rgws+=("$(json_str "http://$(rgw_reach_ip):$((C_rgw_port + ${c##*.}))")")
+      rgws+=("$(json_str "$(rgw_scheme)://$(rgw_reach_ip):$((C_rgw_port + ${c##*.}))")")
     done
   fi
   printf '"version":%s,"fsid":%s,"image":%s,"data_dir":%s,' \
@@ -32,6 +34,7 @@ json_info_members() {
     "$(json_str "$DATA_DIR/etc/ceph.client.admin.keyring")" "$(json_str "$DATA_DIR/env")"
   printf '"mon_host":%s,"s3_endpoints":[%s],' "$(json_str "$mon_host")" "$(IFS=,; echo "${rgws[*]}")"
   printf '"s3_dns_name":%s,' "$(json_str "$C_rgw_dns_name")"
+  printf '"s3_balanced_endpoint":%s,"s3_ca_bundle":%s,' "$(json_str_or_null "$(lb_endpoint)")" "$(json_str_or_null "$(rgw_ca_file)")"
   if [[ -n $ak ]]; then
     printf '"s3":{"user":%s,"access_key":%s,"secret_key":%s}' \
       "$(json_str "$(state_get s3_user)")" "$(json_str "$ak")" "$(json_str "$sk")"

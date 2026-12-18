@@ -47,6 +47,7 @@ check_inputs() {
     [[ $C_rgw_dns_name =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] ||
       usage_err "rgw_dns_name must be a host name such as localhost or s3.example.com (got '$C_rgw_dns_name')."
   fi
+  check_rgw_tls_inputs
 }
 
 # check_file_space <new image files>: image files are sparse, so a cluster
@@ -134,6 +135,9 @@ check_ports() {
     p=$((C_rgw_port + i))
     port_in_use "$p" "$(rgw_listen_ip)" && die "Port $p (for rgw.$i) is in use by another process." "stop it, or set rgw_port in the config"
   done
+  if rgw_lb_on && ((C_rgw > 0)) && [[ $(container_state "$LB_NAME") != running ]] && port_in_use "$C_rgw_lb_port" "$(rgw_listen_ip)"; then
+    die "Port $C_rgw_lb_port (for the S3 balancer) is in use by another process." "stop it, or set rgw_lb_port in the config"
+  fi
   true
 }
 
@@ -221,7 +225,10 @@ run_host_checks() {
   else
     chk FAIL "bash" "$BASH_VERSION is too old" "bash 4.3 or newer is needed"
   fi
-  for t in flock lsblk wipefs column numfmt ss curl tar awk sed realpath mktemp; do
+  local tools=(flock lsblk wipefs column numfmt ss curl tar awk sed realpath mktemp)
+  # A made S3 certificate needs openssl (on the controller only).
+  [[ -z $NODE ]] && rgw_tls_on && [[ -z $C_rgw_tls_cert ]] && tools+=(openssl)
+  for t in "${tools[@]}"; do
     command -v "$t" >/dev/null || missing+=("$t")
   done
   if ((${#missing[@]})); then
@@ -260,6 +267,11 @@ run_host_checks() {
       chk FAIL "S3 address" "$C_rgw_bind is not an address of this machine" "check rgw_bind (0.0.0.0 means every address)"
     fi
   fi
+  # TLS clients do not match a wildcard over one label (*.localhost).
+  if ((C_rgw > 0)) && rgw_tls_on && [[ -z $C_rgw_tls_cert && -n $C_rgw_dns_name && $C_rgw_dns_name != *.* ]]; then
+    chk WARN "S3 certificate" "*.$C_rgw_dns_name in a certificate is refused by TLS clients: virtual-hosted style over HTTPS fails" \
+      "use a name with a dot, e.g. rgw_dns_name = s3.localhost"
+  fi
   # Virtual-hosted style needs <bucket>.<rgw_dns_name> to resolve.
   if ((C_rgw > 0)) && [[ -n $C_rgw_dns_name ]]; then
     if getent hosts "localceph-check.$C_rgw_dns_name" >/dev/null 2>&1; then
@@ -282,8 +294,11 @@ run_host_checks() {
     p=$((C_rgw_port + i))
     port_in_use "$p" "$(rgw_listen_ip)" && busy+=("$p (rgw.$(rgw_id "$i"))")
   done
+  if rgw_lb_on && ((C_rgw > 0)) && [[ $(container_state "$LB_NAME") != running ]] && port_in_use "$C_rgw_lb_port" "$(rgw_listen_ip)"; then
+    busy+=("$C_rgw_lb_port (S3 balancer)")
+  fi
   if ((${#busy[@]})); then
-    chk FAIL "ports" "in use: ${busy[*]}" "stop what uses them, or change mon_port / mon_v1_port / rgw_port"
+    chk FAIL "ports" "in use: ${busy[*]}" "stop what uses them, or change mon_port / mon_v1_port / rgw_port / rgw_lb_port"
   else
     chk PASS "ports" "free"
   fi
@@ -394,6 +409,7 @@ needed_ports() {
   if ((C_mon > 0)); then echo "$C_mon_port ceph-mon"; echo "$C_mon_v1_port ceph-mon"; fi
   if ((C_osd + C_mgr > 0)); then echo "6800-7300 ceph"; fi
   for ((i = 0; i < C_rgw; i++)); do echo "$((C_rgw_port + i))"; done
+  if rgw_lb_on && ((C_rgw > 0)); then echo "$C_rgw_lb_port"; fi
   # bench s3 across hosts: the coordinator reaches each host's warp client.
   if [[ -n $NODE && $PROFILE == benchmark ]] && ((C_rgw > 0)); then echo "7761 warp-client"; fi
   true

@@ -222,22 +222,26 @@ create_rgw() { # <index>
       -o "/var/lib/ceph/radosgw/ceph-rgw.$r/keyring"
     touch "$dir/done"
   fi
-  # The listen address and the DNS name are fixed when the container is
-  # made: if rgw_bind or rgw_dns_name changed, make it again (RGW keeps no
-  # data of its own).
-  local want="endpoint=$(rgw_listen_ip):$((C_rgw_port + i))" c args dns=()
+  # The listen address, TLS and the DNS name are fixed when the container
+  # is made: if rgw_bind, rgw_tls or rgw_dns_name changed, make it again
+  # (RGW keeps no data of its own). A new certificate needs a restart.
+  local want c args dns=()
+  want=$(rgw_frontend "$i")
   [[ -n $C_rgw_dns_name ]] && dns=(--rgw-dns-name "$C_rgw_dns_name")
   c=$(cname "rgw.$r")
   if [[ $(container_state "rgw.$r") != absent ]]; then
     args=$(rt inspect -f '{{range .Args}}{{.}} {{end}}' "$c" 2>/dev/null || true)
     local dns_now=''
     if [[ $args =~ --rgw-dns-name\ ([^ ]+) ]]; then dns_now=${BASH_REMATCH[1]}; fi
-    if [[ $args != *"$want"* ]]; then
-      log "rgw.$r: listen address changed to ${want#endpoint=}, recreating its container"
+    if [[ $args != *"beast $want "* ]]; then
+      log "rgw.$r: listen address or TLS changed ($want), recreating its container"
       run rt rm -f "$c"
     elif [[ $dns_now != "$C_rgw_dns_name" ]]; then
       log "rgw.$r: rgw_dns_name changed to '${C_rgw_dns_name}', recreating its container"
       run rt rm -f "$c"
+    elif ((RGW_CERT_CHANGED)) && [[ $(container_state "rgw.$r") == running ]]; then
+      log "rgw.$r: the S3 certificate changed, restarting it"
+      run rt restart "$c"
     fi
   fi
   start_daemon "rgw.$r" rgw radosgw -n "client.rgw.$r" \
@@ -248,7 +252,7 @@ create_rgw() { # <index>
 # Where RGW listens (rgw_bind, else host_ip), and an address to reach it at.
 rgw_listen_ip() { echo "${C_rgw_bind:-$C_host_ip}"; }
 rgw_reach_ip() { local b=${C_rgw_bind:-$C_host_ip}; [[ $b == 0.0.0.0 ]] && b=$C_host_ip; echo "$b"; }
-rgw_ready() { curl -fsS -o /dev/null --max-time 5 "http://${2:-$(rgw_reach_ip)}:$1/"; } # <port> [ip]
+rgw_ready() { curl -kfsS -o /dev/null --max-time 5 "$(rgw_scheme)://${2:-$(rgw_reach_ip)}:$1/"; } # <port> [ip]
 
 ensure_s3_user() {
   [[ -n $(state_get s3_access_key) ]] && return 0

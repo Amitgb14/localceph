@@ -138,14 +138,19 @@ cmd_up() {
   if ((C_rgw > 0)); then
     step "Starting RGW ($C_rgw)"
     ensure_rgw_data_pool
+    ensure_rgw_tls
     for ((i = 0; i < C_rgw; i++)); do create_rgw "$i"; done
     for ((i = 0; i < C_rgw; i++)); do
       wait_until 300 "rgw.$i on port $((C_rgw_port + i))" rgw_ready $((C_rgw_port + i))
     done
     ensure_s3_user
+    up_lb
     local ports=$C_rgw_port
     ((C_rgw > 1)) && ports+="-$((C_rgw_port + C_rgw - 1))"
-    step_ok "port $ports"
+    rgw_lb_on && ports+=", balancer on $C_rgw_lb_port"
+    step_ok "$(rgw_scheme), port $ports"
+  else
+    remove_lb
   fi
 
   step "Waiting for health"
@@ -180,13 +185,19 @@ write_info() {
     echo "# source this file: . $f"
     echo "export CEPH_CONF=$DATA_DIR/etc/ceph.conf"
     echo "export CEPH_KEYRING=$DATA_DIR/etc/ceph.client.admin.keyring"
-    local ep="http://$(rgw_reach_ip):$C_rgw_port"
-    ((MULTI)) && ep=$(rgw_endpoints | head -n 1)
+    local ep ca
+    ep=$(lb_endpoint)
+    if [[ -z $ep ]]; then
+      # sed, not head: head stops reading, and pipefail turns that into an error.
+      if ((MULTI)); then ep=$(rgw_endpoints | sed -n 1p); else ep="$(rgw_scheme)://$(rgw_reach_ip):$C_rgw_port"; fi
+    fi
+    ca=$(rgw_ca_file)
     if [[ -n $ak ]] && { ((MULTI)) || [[ -n $(our_containers rgw) ]]; } && [[ -n $ep ]]; then
       echo "export AWS_ACCESS_KEY_ID=$ak"
       echo "export AWS_SECRET_ACCESS_KEY=$sk"
       echo "export AWS_ENDPOINT_URL=$ep"
       echo "export AWS_DEFAULT_REGION=default"
+      [[ -n $ca ]] && echo "export AWS_CA_BUNDLE=$ca"
     fi
   } >"$f"
   chmod 600 "$f"
@@ -206,20 +217,23 @@ print_info() {
   else
     local i
     n=$(our_containers rgw | count_lines)
-    for ((i = 0; i < n; i++)); do eps+=("http://$(rgw_reach_ip):$((C_rgw_port + i))"); done
+    for ((i = 0; i < n; i++)); do eps+=("$(rgw_scheme)://$(rgw_reach_ip):$((C_rgw_port + i))"); done
   fi
   if ((${#eps[@]} > 0)) && [[ -n $ak ]]; then
-    local e
+    local e lb ca
+    lb=$(lb_endpoint); ca=$(rgw_ca_file)
+    [[ -n $lb ]] && printf '  %-12s: %s\n' "S3 balanced" "$lb  (use this one: spreads over every RGW below)"
     for e in "${eps[@]}"; do
       printf '  %-12s: %s\n' "S3 endpoint" "$e"
     done
+    [[ -n $ca ]] && printf '  %-12s: %s\n' "S3 CA" "$ca  (self-made: trust it, e.g. AWS_CA_BUNDLE, curl --cacert)"
     if [[ $C_rgw_bind == 0.0.0.0 ]]; then
       local lan
       lan=$(hostname -I 2>/dev/null | awk '{print $1}')
-      printf '  %-12s: %s\n' "From network" "S3 listens on every address${lan:+ (e.g. http://$lan:$C_rgw_port)}; open the port in the firewall if needed"
+      printf '  %-12s: %s\n' "From network" "S3 listens on every address${lan:+ (e.g. $(rgw_scheme)://$lan:$C_rgw_port)}; open the port in the firewall if needed"
     fi
     if [[ -n $C_rgw_dns_name ]]; then
-      printf '  %-12s: %s\n' "Bucket URLs" "http://<bucket>.$C_rgw_dns_name:$C_rgw_port (virtual-hosted style)"
+      printf '  %-12s: %s\n' "Bucket URLs" "$(rgw_scheme)://<bucket>.$C_rgw_dns_name:$( [[ -n $lb ]] && echo "$C_rgw_lb_port" || echo "$C_rgw_port") (virtual-hosted style)"
     fi
     printf '  %-12s: %s\n' "Access key" "$ak"
     printf '  %-12s: %s\n' "Secret key" "$sk"
