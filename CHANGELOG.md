@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+- **Rolling upgrades.** `upgrade --to RELEASE` (or `--image`) moves a
+  running cluster to a newer Ceph while it keeps serving: monitors one at
+  a time, managers (standbys first), OSDs one host at a time after
+  `ok-to-stop` with every PG active again before the next, then RGWs;
+  `noout` during, `require-osd-release` after, and the config's `version`
+  updated. Checks first: PGs active+clean, the image on every host,
+  forward only and at most two releases. Interrupted, it continues on the
+  next `upgrade`, and `up` refuses until then. One host or several.
+- The S3 balancer retries a refused connection on another RGW (`retries
+  3`, `option redispatch`): restarting an RGW no longer fails requests
+  sent in the seconds before the health check notices.
+
 - **Racks.** `racks = r1: n1 n2, r2: n3 n4, r3: n5 n6` (or `<host>.rack`)
   puts each host under its rack in CRUSH, and replicated pools (and new
   ones, such as RGW's) keep one copy per rack, so a whole rack can fail.
