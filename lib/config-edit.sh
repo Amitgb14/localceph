@@ -120,7 +120,7 @@ cmd_add_host() {
 # a change that leaves the config unreadable is undone.
 CONFIG_EDITABLE=(mon mgr osd rgw version profile osd_devices osd_db_devices osd_size osd_memory_target
                  pool_size public_network cluster_network host_ip rgw_port rgw_bind rgw_dns_name mon_port mon_v1_port
-                 rgw_tls rgw_tls_cert rgw_tls_key rgw_lb rgw_lb_port rgw_lb_image
+                 rgw_tls rgw_tls_cert rgw_tls_key rgw_lb rgw_lb_port rgw_lb_image rgw_data_pool
                  data_dir results_dir hosts per_host ssh_user ssh_sudo ssh_command s3_user pools
                  ceph_options osd_cpus runtime image warp_image layout)
 

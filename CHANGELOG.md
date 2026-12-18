@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **Erasure-coded pools.** `pools` entries take `:ec` (k+m chosen from the
+  cluster: 4+2, 2+2 or 2+1, per host when there are enough hosts, else per
+  OSD) or `:ec=K+M`; `rgw_data_pool = ec` stores S3 object data erasure
+  coded. RBD pools on EC keep metadata replicated and data in
+  `<name>-data`. `check` refuses impossible k+m and warns when chunks
+  cannot go to different hosts (`production` refuses). `remove-host`
+  will not shrink below an EC pool's k+m, and pool size changes skip EC
+  pools.
 - **S3 over HTTPS, and one S3 address for every RGW.** `rgw_tls = true`
   serves HTTPS on every RGW port, with your certificate (`rgw_tls_cert`,
   `rgw_tls_key`) or one localceph makes and signs with its own CA

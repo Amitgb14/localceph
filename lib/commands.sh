@@ -187,8 +187,14 @@ rgw_port = 8080
 s3_user = localceph
 
 # Pools to create on 'up', as name or name:application. Application 'rbd'
-# also runs 'rbd pool init'.
+# also runs 'rbd pool init'. Add :ec for erasure coding (k+m chosen from
+# the cluster's size) or :ec=K+M, e.g. data:rgw:ec=4+2. An RBD pool on EC
+# keeps images in <name> and their data in <name>-data.
 # pools = rbd:rbd, mydata:rgw
+
+# S3 object data: replicated (default), or erasure coded: ec or ec=K+M.
+# Only for a new cluster (an existing pool cannot change type).
+# rgw_data_pool = ec
 
 # ---- Benchmarking ----
 # One DB/WAL device (or partition) per OSD, in the same order as osd_devices.

@@ -87,6 +87,17 @@ ending in `.localhost` resolve on most Linux; for another name, add wildcard
 DNS or `/etc/hosts` lines (`./localceph.sh check` warns when they are
 missing). To turn it off: `./localceph.sh config unset rgw_dns_name`, then `up`.
 
+**Erasure coding (less space than copies):** for a new cluster,
+
+```bash
+./localceph.sh config set rgw_data_pool=ec pools="vms:rbd:ec"
+./localceph.sh up
+```
+
+S3 data and the RBD pool's data are then stored as k+m chunks (k+m chosen
+from the number of hosts and OSDs; `ec=4+2` to choose). See the README's
+"Erasure-coded pools" for the details.
+
 **HTTPS, and one address for several RGWs:**
 
 ```bash
