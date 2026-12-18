@@ -98,6 +98,21 @@ S3 data and the RBD pool's data are then stored as k+m chunks (k+m chosen
 from the number of hosts and OSDs; `ec=4+2` to choose). See the README's
 "Erasure-coded pools" for the details.
 
+**Buckets with limits and clean-up rules:**
+
+```bash
+./localceph.sh config set buckets="models:quota=50G, logs:expire=7"
+./localceph.sh up
+./localceph.sh buckets                         # size, quota, versioning, lifecycle
+```
+
+`up` makes the buckets, limits `models` to 50G, and deletes objects in
+`logs` a week after they were written. Add `versioning` to keep old
+versions, and `noncurrent=30` to delete those after 30 days. Running
+`up` again applies changes; buckets are never deleted. To see the clean-up
+work without waiting days, add `lifecycle_day=60` (a "day" then lasts a
+minute). See the README's "S3 buckets, quotas and lifecycle".
+
 **HTTPS, and one address for several RGWs:**
 
 ```bash

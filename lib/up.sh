@@ -26,7 +26,9 @@ cmd_up() {
   check_inputs
   ((FRESH)) || keep_existing_counts
   mapfile -t DEVICES < <(osd_devices)
-  STEPS=$((4 + (C_osd > 0) + (C_rgw > 0) + ($(pool_list | count_lines) > 0)))
+  local bsteps=0
+  ((C_rgw > 0)) && bucket_setup_wanted && bsteps=1
+  STEPS=$((4 + (C_osd > 0) + (C_rgw > 0) + ($(pool_list | count_lines) > 0) + bsteps))
   if [[ -n $C_pools ]] && ((C_osd == 0)); then usage_err "pools need at least one OSD."; fi
 
   step "Pre-flight checks ($PROFILE)"
@@ -149,6 +151,11 @@ cmd_up() {
     ((C_rgw > 1)) && ports+="-$((C_rgw_port + C_rgw - 1))"
     rgw_lb_on && ports+=", balancer on $C_rgw_lb_port"
     step_ok "$(rgw_scheme), port $ports"
+    if ((bsteps)); then
+      step "Setting up buckets"
+      setup_buckets
+      step_ok "$BUCKETS_SUMMARY"
+    fi
   else
     remove_lb
   fi
@@ -186,11 +193,7 @@ write_info() {
     echo "export CEPH_CONF=$DATA_DIR/etc/ceph.conf"
     echo "export CEPH_KEYRING=$DATA_DIR/etc/ceph.client.admin.keyring"
     local ep ca
-    ep=$(lb_endpoint)
-    if [[ -z $ep ]]; then
-      # sed, not head: head stops reading, and pipefail turns that into an error.
-      if ((MULTI)); then ep=$(rgw_endpoints | sed -n 1p); else ep="$(rgw_scheme)://$(rgw_reach_ip):$C_rgw_port"; fi
-    fi
+    ep=$(s3_url)
     ca=$(rgw_ca_file)
     if [[ -n $ak ]] && { ((MULTI)) || [[ -n $(our_containers rgw) ]]; } && [[ -n $ep ]]; then
       echo "export AWS_ACCESS_KEY_ID=$ak"
@@ -234,6 +237,9 @@ print_info() {
     fi
     if [[ -n $C_rgw_dns_name ]]; then
       printf '  %-12s: %s\n' "Bucket URLs" "$(rgw_scheme)://<bucket>.$C_rgw_dns_name:$( [[ -n $lb ]] && echo "$C_rgw_lb_port" || echo "$C_rgw_port") (virtual-hosted style)"
+    fi
+    if [[ -n $C_buckets ]]; then
+      printf '  %-12s: %s\n' "Buckets" "$(bucket_list | cut -d: -f1 | paste -sd' ' -)  (details: $0 buckets)"
     fi
     printf '  %-12s: %s\n' "Access key" "$ak"
     printf '  %-12s: %s\n' "Secret key" "$sk"

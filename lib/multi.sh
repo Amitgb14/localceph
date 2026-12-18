@@ -152,7 +152,7 @@ node_conf() { # <index>
   elif ((DATA_DIR_EXPLICIT)); then echo "data_dir = $C_data_dir"; fi
   for k in runtime osd_size osd_memory_target pool_size public_network cluster_network \
            mon_port mon_v1_port rgw_port rgw_bind rgw_dns_name rgw_tls rgw_lb rgw_lb_port rgw_lb_image rgw_data_pool \
-           s3_user ceph_options pools; do
+           lifecycle_day s3_user ceph_options pools; do
     local var=C_$k
     echo "$k = ${!var}"
   done
@@ -442,7 +442,9 @@ cmd_up_multi() {
   check_inputs
   local fresh=1 join=()
   [[ $(state_get keys_done) == 1 ]] && fresh=0 join=(join)
-  STEPS=$((6 + fresh + (TOT_RGW > 0) + ($(pool_list | count_lines) > 0) + (${#ADDED[@]} > 0)))
+  local bsteps=0
+  ((TOT_RGW > 0)) && bucket_setup_wanted && bsteps=1
+  STEPS=$((6 + fresh + (TOT_RGW > 0) + ($(pool_list | count_lines) > 0) + (${#ADDED[@]} > 0) + bsteps))
   printf '%s%s hosts%s, profile %s:\n' "$C_BLD" "${#HOST_NAMES[@]}" "$C_RST" "$PROFILE"
   multi_header
 
@@ -556,6 +558,11 @@ cmd_up_multi() {
     up_lb_multi
     local lb; lb=$(lb_endpoint)
     step_ok "$(rgw_endpoints | paste -sd' ' -)${lb:+, balanced: $lb}"
+    if ((bsteps)); then
+      step "Setting up buckets"
+      setup_buckets
+      step_ok "$BUCKETS_SUMMARY"
+    fi
   else
     up_lb_multi
   fi
