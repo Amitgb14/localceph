@@ -72,6 +72,7 @@ Example output (each step shows how long it took, and the last line the total):
 | `status [--json]` | Show daemons, `ceph -s` and endpoints. The exit code reflects health. |
 | `info [--json]` | Show endpoints and S3 keys. |
 | `wait [--timeout N]` | Wait until `HEALTH_OK` (default 300s). |
+| `upgrade [--to RELEASE \| --image IMAGE] [--yes]` | Rolling upgrade to a newer Ceph while the cluster keeps serving (see [Upgrading Ceph](#upgrading-ceph)). |
 | `ceph <args>` | Run a ceph command, e.g. `./localceph.sh ceph osd tree`. |
 | `buckets [--json]` | List S3 buckets with their size, quota, versioning and lifecycle. |
 | `shell` | Open a shell with the ceph tools (`ceph`, `rados`, `rbd`, `radosgw-admin`). |
@@ -665,6 +666,40 @@ s3_quota = 100G          # most data the S3 user may hold over all its buckets
 - Requests are signed by `curl` (7.75 or newer); `check` fails if yours
   is older.
 
+## Upgrading Ceph
+
+```bash
+./localceph.sh upgrade --to umbrella     # or --image quay.io/ceph/ceph:v21.2.0
+```
+
+The cluster keeps serving while localceph restarts each daemon on the new
+image, in the order Ceph's release notes give for clusters it does not
+manage itself:
+
+1. **Checks:** every PG active+clean (it waits up to 2 minutes for that),
+   the new image downloaded on every host, and the step allowed: forward
+   only, at most two releases (squid → umbrella is fine).
+2. `noout`, so restarting OSDs do not start data moving.
+3. **Monitors** one at a time, each back in quorum before the next.
+4. **Managers**, standbys first, the active one last.
+5. **OSDs** one host at a time (one OSD at a time on one host), each once
+   `ceph osd ok-to-stop` agrees, and every PG active again before the next.
+6. **RGWs** one at a time; with `rgw_lb`, the balancer sends requests to
+   the others meanwhile.
+7. `require-osd-release` the new release, `noout` off, and the config's
+   `version` updated so a new cluster starts on it too.
+
+A daemon's data stays on its host; only its container is made again. If
+the upgrade stops halfway (Ctrl-C, a host down), `up` refuses to run, and
+`./localceph.sh upgrade` continues where it stopped. With pools of one copy
+(`pool_size = 1`), restarting the OSD makes data unavailable for a few
+seconds: `dev` goes ahead with a warning, other profiles need `FORCE=1`.
+
+Tested with S3 requests every half second through the balancer: squid →
+umbrella on 4 hosts, and squid → tentacle interrupted and continued, with
+no failed request after the balancer retry fix (HAProxy retries a refused
+connection on another RGW).
+
 ## OSD storage
 
 - **Image files** (default): BlueStore uses a sparse file in
@@ -742,7 +777,8 @@ Both take effect at the next `up` (the RGWs restart; data is kept).
   namespaced yet. (Containers of a multi-host cluster carry the host name.)
 - On one host you can add daemons, but not remove them. Use `purge` and then
   `up`. On several hosts, `remove-host` removes a whole host.
-- No upgrades between releases. Use `purge` and then `up` with the new `VERSION`.
+- `upgrade` moves forward only (Ceph cannot downgrade), at most two
+  releases at a time. Tested squid → tentacle → umbrella on simulated hosts.
 - Several hosts: tested with simulated hosts on one machine (loopback
   addresses), not yet across real machines.
 - The S3 balancer (`rgw_lb`) is one HAProxy on one host: if that host goes

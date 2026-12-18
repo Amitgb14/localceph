@@ -443,6 +443,7 @@ cmd_up_multi() {
   now_us; UP_T0=$NOW_US
   HOSTS_MODE=up
   multi_setup
+  upgrade_pending_check
   check_inputs
   local fresh=1 join=()
   [[ $(state_get keys_done) == 1 ]] && fresh=0 join=(join)

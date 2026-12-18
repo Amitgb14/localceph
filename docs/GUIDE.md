@@ -130,6 +130,17 @@ HTTPS, bucket names in the host need a name with a dot:
 each connection to an RGW that is up. To turn either off:
 `./localceph.sh config set rgw_tls=false` (or `rgw_lb=false`), then `up`.
 
+**Move to a newer Ceph without starting over:**
+
+```bash
+./localceph.sh upgrade --to umbrella
+```
+
+It restarts each part of the cluster on the new release, one at a time,
+while the cluster keeps working; your data stays. If it stops halfway, run
+`./localceph.sh upgrade` again to finish. Ceph only goes forward, at most
+two releases at a time.
+
 ## 4. Stop, start, delete
 
 | You want to... | Run |
