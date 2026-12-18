@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+- **Racks.** `racks = r1: n1 n2, r2: n3 n4, r3: n5 n6` (or `<host>.rack`)
+  puts each host under its rack in CRUSH, and replicated pools (and new
+  ones, such as RGW's) keep one copy per rack, so a whole rack can fail.
+  Erasure-coded pools made afterwards put one chunk per rack when there
+  are k+m racks. `check` refuses hosts with OSDs and no rack, and a
+  `pool_size` above the number of racks; it warns about racks of very
+  different sizes, and `production` needs 3. `stop`/`start rack:r1` test a
+  rack failure; `add-host --rack` and `remove-host` keep `racks` in step,
+  and `remove-host` refuses to leave too few racks for the pools. Removing
+  `racks` puts the hosts back under the root. `status` shows each host's
+  rack.
+- Erasure coding docs: with m = 1 Ceph keeps writing while a chunk is
+  missing (min_size is k, not k+1 as the README said), with no spare left;
+  `production` now warns about m = 1.
+
 - **S3 buckets from the config.** `buckets = models:quota=50G,
   logs:expire=7, backups:versioning:noncurrent=30` makes `up` create each
   bucket (owned by `s3_user`) and match its quota, object limit,
