@@ -202,6 +202,12 @@ cmd_node() {
       IMAGE=$1; shift
       local n
       for n in "$@"; do recreate_daemon "$n"; done ;;
+    reclaim-sizes)
+      reclaim_sizes ;;
+    reclaim)
+      # reclaim <osd id> <deep|quick>: punch the OSD file's free space.
+      (($# == 2)) || usage_err "_node reclaim <osd id> <deep|quick>"
+      reclaim_osd "$1" "$2" ;;
     ssd-classes)
       set_ssd_classes; echo ok ;;
     ceph)

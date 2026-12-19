@@ -141,6 +141,16 @@ while the cluster keeps working; your data stays. If it stops halfway, run
 `./localceph.sh upgrade` again to finish. Ceph only goes forward, at most
 two releases at a time.
 
+**Get disk space back after deleting objects:**
+
+```bash
+./localceph.sh reclaim
+```
+
+The cluster's storage file does not shrink by itself when you delete
+objects. `reclaim` gives the unused space back to your disk, one storage
+daemon at a time, checking the data before it starts again.
+
 ## 4. Stop, start, delete
 
 | You want to... | Run |

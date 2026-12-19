@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **`reclaim`** gives the free space inside OSD image files back to the
+  disk. An OSD file only grows (Ceph sends no discards to a file). One OSD
+  at a time, once Ceph says it may stop: RGW garbage collection first,
+  then BlueStore's free areas (`free-dump`) become holes in the file
+  (`fallocate` punch-hole, size kept), and `fsck --deep` (or `--quick`)
+  checks it before it starts again; a failed check leaves it stopped.
+  OSDs on disks are left alone. One host or several.
+
 - **Rolling upgrades.** `upgrade --to RELEASE` (or `--image`) moves a
   running cluster to a newer Ceph while it keeps serving: monitors one at
   a time, managers (standbys first), OSDs one host at a time after
