@@ -72,6 +72,7 @@ Example output (each step shows how long it took, and the last line the total):
 | `status [--json]` | Show daemons, `ceph -s` and endpoints. The exit code reflects health. |
 | `info [--json]` | Show endpoints and S3 keys. |
 | `wait [--timeout N]` | Wait until `HEALTH_OK` (default 300s). |
+| `reclaim [--osd IDS] [--quick] [--yes]` | Give the free space inside OSD image files back to the disk (see [OSD storage](#osd-storage)). |
 | `upgrade [--to RELEASE \| --image IMAGE] [--yes]` | Rolling upgrade to a newer Ceph while the cluster keeps serving (see [Upgrading Ceph](#upgrading-ceph)). |
 | `ceph <args>` | Run a ceph command, e.g. `./localceph.sh ceph osd tree`. |
 | `buckets [--json]` | List S3 buckets with their size, quota, versioning and lifecycle. |
@@ -705,6 +706,14 @@ connection on another RGW).
 - **Image files** (default): BlueStore uses a sparse file in
   `data_dir/osd/ceph-N/block`. No root is needed. Good for development and QA.
   Not suitable for benchmarking, because you measure the host filesystem.
+  The file only grows: deleting objects frees space inside it, not on the
+  disk (Ceph sends no discards to a file). `./localceph.sh reclaim` gives
+  it back: each OSD stops for a moment, the areas BlueStore does not use
+  (`ceph-bluestore-tool free-dump`) become holes in the file, and
+  `fsck --deep` checks every byte before the OSD starts again. It also
+  runs RGW's garbage collection first, so recently deleted S3 objects
+  count. With one copy of the data (`pool_size = 1`), it is unavailable
+  for those seconds.
 - **Disks**: list them in `osd_devices`, one per OSD in order. Needs root
   (`sudo`). A disk that has a filesystem, partitions or other signatures is
   refused unless `FORCE=1` is set. If there are more OSDs than disks, the

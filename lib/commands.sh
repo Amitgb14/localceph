@@ -264,6 +264,7 @@ Cluster:
   info [--json]   Show endpoints and S3 keys
   wait [--timeout SECONDS]   Wait for HEALTH_OK (default 300s)
   upgrade [--to RELEASE]     Rolling upgrade to a newer Ceph, keeps serving (see: upgrade --help)
+  reclaim [--yes]            Give OSD files' free space back to the disk (see: reclaim --help)
   purge [--yes]   Delete the cluster and all its data
   init            Write a commented localceph.conf here
   profiles        List profiles and layouts
@@ -308,7 +309,7 @@ Other environment variables:
   PROFILE=dev|benchmark|production   LAYOUT=<name|file>
 
 Several hosts: set 'hosts' and 'per_host' in the config file (see '$0 init');
-then check, up, status, info, ceph, buckets, upgrade, wait, down and purge act on every host.
+then check, up, status, info, ceph, buckets, upgrade, reclaim, wait, down and purge act on every host.
   add-host NAME=ADDR [--osd N --mon N --mgr N --rgw N --devices LIST --rack R]
                   Add it to hosts in the config, then up (--check-only: check only)
   remove-host NAME [--yes] [--timeout S]   Move its data to the other hosts,
