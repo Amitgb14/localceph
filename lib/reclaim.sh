@@ -220,6 +220,16 @@ cmd_reclaim() {
   fi
 
   u_ceph osd set noout >/dev/null 2>&1 || true
+  # Any way out (a timeout, Ctrl-C) unsets noout again, unless an OSD was
+  # left stopped on purpose (reclaim_fail). Chained to multi_setup's trap.
+  RECLAIM_NOOUT=1
+  local prev=''
+  eval "set -- $(trap -p EXIT)"
+  (($# >= 3)) && prev=$3
+  # shellcheck disable=SC2064 # $prev now, the flag at exit
+  trap "reclaim_noout_off; $prev" EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
   local k res before after freed=0
   for k in "${!list[@]}"; do
     name=${list[$k]} hi=${hosts[$k]}
@@ -236,7 +246,7 @@ cmd_reclaim() {
     freed=$((freed + before - after))
     step_ok "$(human_bytes "$before") → $(human_bytes "$after")"
   done
-  u_ceph osd unset noout >/dev/null 2>&1 || true
+  reclaim_noout_off
 
   step "Finishing"
   local h
@@ -249,11 +259,16 @@ cmd_reclaim() {
 
 u_rgwadmin() { if ((MULTI)); then mon_run rgwadmin "$@" </dev/null; else rgwadmin_cmd "$@" </dev/null; fi; }
 
+RECLAIM_NOOUT=0
+reclaim_noout_off() {
+  ((RECLAIM_NOOUT)) || return 0
+  RECLAIM_NOOUT=0
+  u_ceph osd unset noout >/dev/null 2>&1 || true
+}
+
 # After a failed OSD: noout stays set only if the OSD stays stopped.
 reclaim_fail() { # <host index or -> <name>
-  if u_ready "$1" "$2"; then
-    u_ceph osd unset noout >/dev/null 2>&1 || true
-    die "Reclaiming $2 failed; it runs again." "see $LOG"
-  fi
+  u_ready "$1" "$2" && die "Reclaiming $2 failed; it runs again." "see $LOG"
+  RECLAIM_NOOUT=0
   die "Reclaiming $2 failed; it is stopped, and noout stays set." "see $LOG and '$0 logs $2'"
 }
