@@ -171,8 +171,48 @@ cluster_network = 10.0.0.0/24   # optional: replication on a separate network
   `status --json`. Failure testing and `collect` are described in their
   sections below.
 - **Per-host settings:** `<host>.osd_devices`, `.osd_db_devices`,
-  `.osd_cpus`, `.data_dir`, `.mon`, `.mgr`, `.osd`, `.rgw`.
-- **Changing hosts:** see the next section.
+  `.osd_cpus`, `.data_dir`, `.mon`, `.mgr`, `.osd`, `.rgw`, `.rack`.
+- **Changing hosts:** see the next sections.
+
+### Racks
+
+With hosts in racks, each copy of the data goes to a different rack, so a
+whole rack (its power or its switch) can fail:
+
+```ini
+hosts    = n1=10.0.1.11, n2=10.0.1.12, n3=10.0.2.11, n4=10.0.2.12, n5=10.0.3.11, n6=10.0.3.12
+per_host = mon=0 mgr=0 osd=4 rgw=0
+n1.mon = 1
+n3.mon = 1
+n5.mon = 1
+racks    = r1: n1 n2, r2: n3 n4, r3: n5 n6
+# n7.rack = r1                  # one host, or with add-host n7=... --rack r1
+```
+
+- `up` puts each host under its rack in CRUSH, then makes every replicated
+  pool keep one copy per rack, and makes that the default, so pools made
+  later (RGW's own, for example) do too. `status` shows each host's rack.
+- Erasure-coded pools made after that put one chunk per rack when there
+  are k+m racks (`ec` picks 2+1 with 3 racks, 2+2 with 4, 4+2 with 6). With
+  fewer racks, chunks go per host, and `check` warns that losing a rack
+  can lose data (`production` refuses). A pool made before racks keeps its
+  own placement.
+- `check` fails when a host with OSDs has no rack, or when `pool_size` is
+  more than the racks. It warns when racks differ a lot in size: with one
+  copy per rack, the smallest rack fills first. `production` needs 3 racks.
+- `pool_size = auto` follows the racks (up to 3).
+- Failure testing: `./localceph.sh stop rack:r1` stops every daemon in the
+  rack, and `start rack:r1` brings it back.
+- `remove-host` takes the host out of `racks` too, and refuses when the
+  racks left cannot hold every copy or chunk.
+- Taking `racks` out of the config and running `up` puts the hosts back
+  under the root, and copies go per host again.
+- Changing racks on a cluster with data moves that data: Ceph does it in
+  the background (`status` shows progress).
+
+To try it on one machine, give each simulated host its own 127.0.0.x
+address (rootless podman: `ssh_sudo = false`), e.g. `hosts = n1=127.0.0.2,
+n2=127.0.0.3, ...`, with `osd_size = 4G`.
 
 ### Adding and removing hosts
 
@@ -580,8 +620,11 @@ rgw_data_pool = ec          # S3 object data (the bucket index stays replicated)
 - An RBD pool on EC (`vms:rbd:ec`) keeps image metadata in the replicated
   pool `vms` and the data in `vms-data`, which is set as its default data
   pool: `rbd create vms/disk1 --size 10G` just works.
-- Writes need k+1 chunks (Ceph's default `min_size`): with m = 1, writes stop
-  while one chunk's OSD is down. Use m = 2 for failure tests.
+- Ceph keeps writing while k+1 chunks are there (`min_size`), or k when
+  m = 1. So 2+1 keeps working with a rack, host or OSD down, but with no
+  spare chunk until it is back: a second failure then loses what was
+  written meanwhile. m = 2 (2+2, 4+2) keeps one spare; `production` warns
+  about m = 1.
 - A pool cannot change type. `up` keeps an existing pool as it is and warns;
   for S3 data, set `rgw_data_pool` before the first `up`.
 - `remove-host` refuses to leave fewer hosts than an EC pool's k+m (unless

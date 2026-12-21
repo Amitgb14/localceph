@@ -214,6 +214,17 @@ Add or remove a machine later:
 ./localceph.sh remove-host node3      # moves its data away first
 ```
 
+**Machines in racks:** tell localceph which machines share a rack, and
+each copy of the data goes to a different rack:
+
+```ini
+racks = r1: node1 node2, r2: node3 node4, r3: node5 node6
+```
+
+Then `./localceph.sh up`. Try a rack failure with
+`./localceph.sh stop rack:r1`, and `start rack:r1` to bring it back. New
+machines join a rack with `add-host node7=192.168.1.17 --osd 4 --rack r1`.
+
 ## 7. Benchmarks
 
 ```bash

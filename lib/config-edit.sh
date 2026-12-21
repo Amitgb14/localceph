@@ -52,10 +52,30 @@ config_drop_host() {
   ((found)) || return 1
   ((${#keep[@]})) || return 1
   config_rewrite "$(IFS=,; echo "${keep[*]}" | sed 's/,/, /g')" "$name"
+  config_drop_rack_host "$name"
+  return 0
+}
+
+# Take <name> out of the racks line (a rack left empty goes too).
+config_drop_rack_host() {
+  local name=$1 entry rack hosts out=() entries=() h kept
+  [[ -n $C_racks ]] || return 0
+  IFS=, read -r -a entries <<<"$C_racks"
+  for entry in "${entries[@]}"; do
+    [[ $entry == *:* ]] || continue
+    rack=${entry%%:*} rack=${rack//[[:space:]]/}
+    kept=()
+    for h in ${entry#*:}; do [[ $h == "$name" ]] || kept+=("$h"); done
+    ((${#kept[@]})) && out+=("$rack: ${kept[*]}")
+  done
+  local new
+  new=$(IFS=,; echo "${out[*]}" | sed 's/,/, /g')
+  [[ $new == "$C_racks" ]] && return 0
+  config_edit "$CONFIG_FILE" racks ${new:+"$new"}
 }
 
 # add-host <name>=<address> [--mon N] [--mgr N] [--osd N] [--rgw N]
-#          [--devices LIST] [--check-only] [--ignore-checks]
+#          [--devices LIST] [--rack NAME] [--check-only] [--ignore-checks]
 # Adds the host to 'hosts' in the config file, then runs up (or only check).
 cmd_add_host() {
   local spec='' check_only=0 extra=() lines=() k v
@@ -66,6 +86,8 @@ cmd_add_host() {
       --mon=*|--mgr=*|--osd=*|--rgw=*) k=${1%%=*} v=${1#*=}; is_num "$v" || usage_err "$k needs a number."; cnt[${k#--}]=$v ;;
       --devices) (($# > 1)) || usage_err "--devices needs a list."; cnt[devices]=$2; shift ;;
       --devices=*) cnt[devices]=${1#*=} ;;
+      --rack) (($# > 1)) || usage_err "--rack needs a rack name."; cnt[rack]=$2; shift ;;
+      --rack=*) cnt[rack]=${1#*=} ;;
       --check-only) check_only=1 ;;
       --ignore-checks) extra+=(--ignore-checks) ;;
       -y|--yes) ;;
@@ -89,6 +111,10 @@ cmd_add_host() {
   done
   for k in mon mgr osd rgw; do [[ -n ${cnt[$k]:-} ]] && lines+=("$name.$k = ${cnt[$k]}"); done
   [[ -n ${cnt[devices]:-} ]] && lines+=("$name.osd_devices = ${cnt[devices]}")
+  if [[ -n ${cnt[rack]:-} ]]; then
+    rack_name_ok "${cnt[rack]}"
+    lines+=("$name.rack = ${cnt[rack]}")
+  fi
   local new
   new=$(IFS=,; echo "${items[*]},$spec" | sed 's/,/, /g')
   local self
@@ -121,7 +147,7 @@ cmd_add_host() {
 CONFIG_EDITABLE=(mon mgr osd rgw version profile osd_devices osd_db_devices osd_size osd_memory_target
                  pool_size public_network cluster_network host_ip rgw_port rgw_bind rgw_dns_name mon_port mon_v1_port
                  rgw_tls rgw_tls_cert rgw_tls_key rgw_lb rgw_lb_port rgw_lb_image rgw_data_pool
-                 s3_quota buckets lifecycle_day data_dir results_dir hosts per_host ssh_user ssh_sudo ssh_command s3_user pools
+                 s3_quota buckets lifecycle_day racks data_dir results_dir hosts per_host ssh_user ssh_sudo ssh_command s3_user pools
                  ceph_options osd_cpus runtime image warp_image layout)
 
 config_key_ok() {

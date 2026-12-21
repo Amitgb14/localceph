@@ -9,10 +9,10 @@ KNOWN_KEYS=(mon mgr osd rgw version image runtime data_dir osd_devices osd_size
             rgw_port rgw_bind rgw_dns_name rgw_tls rgw_tls_cert rgw_tls_key rgw_lb rgw_lb_port rgw_lb_image rgw_data_pool
             s3_user s3_quota buckets lifecycle_day pools bench_mode osd_db_devices osd_cpus ceph_options
             results_dir warp_image profile layout hosts per_host ssh_user ssh_sudo
-            ssh_command cluster_network
-            node_name node_mon_map node_fsid node_image node_hosts node_domains node_peers)
+            ssh_command cluster_network racks
+            node_name node_mon_map node_fsid node_image node_hosts node_domains node_peers node_rack)
 # Settings that may be given for one host only, as <host>.<key> = value.
-NODE_KEYS=(osd_devices osd_db_devices osd_cpus data_dir mon mgr osd rgw)
+NODE_KEYS=(osd_devices osd_db_devices osd_cpus data_dir mon mgr osd rgw rack)
 declare -A NODE_OVR=()
 
 set_defaults() {
@@ -37,9 +37,9 @@ set_defaults() {
   C_results_dir=./localceph-results
   C_warp_image=docker.io/minio/warp:v1.3.1
   C_profile='' C_layout='' C_hosts='' C_per_host='mon=1 mgr=1 osd=1 rgw=0'
-  C_ssh_user='' C_ssh_sudo=auto C_ssh_command=ssh C_cluster_network=''
+  C_ssh_user='' C_ssh_sudo=auto C_ssh_command=ssh C_cluster_network='' C_racks=''
   C_node_name='' C_node_mon_map='' C_node_fsid='' C_node_image='' C_node_hosts='' C_node_domains=''
-  C_node_peers=''
+  C_node_peers='' C_node_rack=''
 }
 
 # Profiles choose settings and how strict the pre-flight check is:
