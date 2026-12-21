@@ -53,7 +53,7 @@ main() {
     profiles) cmd_profiles; return ;;
   esac
   case $cmd in
-    ceph|logs|shell|_node|add-host|ui|config|probe|ssh-setup|upgrade) ARGS=("$@") ;;
+    ceph|logs|shell|_node|add-host|ui|config|probe|ssh-setup|upgrade|reclaim) ARGS=("$@") ;;
     bench)
       # Bench parses its own options; only --profile matters before loading config.
       ARGS=()
@@ -91,7 +91,7 @@ main() {
   fi
 
   # Commands that change the cluster run one at a time per data directory.
-  if [[ $cmd == @(up|down|stop|start|restart|kill|remove-host|upgrade) ]]; then
+  if [[ $cmd == @(up|down|stop|start|restart|kill|remove-host|upgrade|reclaim) ]]; then
     exec 9>"$DATA_DIR/.lock"
     flock -n 9 || die "Another localceph up/down is running on $DATA_DIR."
   fi
@@ -101,7 +101,7 @@ main() {
   if [[ $cmd == probe ]]; then cmd_probe "${ARGS[@]}"; return; fi
   if [[ $cmd == ssh-setup ]]; then cmd_ssh_setup "${ARGS[@]}"; return; fi
   if [[ $cmd == _node ]]; then
-    if [[ ${ARGS[0]:-} != @(check|ps|images|export-etc|ceph|rgwadmin|bucket-table|wait|bench|logs|collect) ]]; then
+    if [[ ${ARGS[0]:-} != @(check|ps|images|reclaim-sizes|export-etc|ceph|rgwadmin|bucket-table|wait|bench|logs|collect) ]]; then
       exec 9>"$DATA_DIR/.lock"
       flock -w 600 9 || die "Another localceph action is running on $DATA_DIR."
     fi
@@ -119,6 +119,7 @@ main() {
       ceph)   cmd_ceph_multi "${ARGS[@]}" ;;
       buckets) no_args; cmd_buckets ;;
       upgrade) cmd_upgrade "${ARGS[@]}" ;;
+      reclaim) cmd_reclaim "${ARGS[@]}" ;;
       wait)   no_args; cmd_wait_multi ;;
       bench)  cmd_bench_multi "${ARGS[@]}" ;;
       stop|start|restart|kill) cmd_ctl_multi "$cmd" "${ARGS[@]}" ;;
@@ -126,7 +127,7 @@ main() {
       collect) no_args; cmd_collect_multi ;;
       remove-host) cmd_remove_host "${ARGS[@]}" ;;
       add-host) cmd_add_host "${ARGS[@]}" ;;
-      *)      usage_err "'$cmd' is not available in multi-host mode yet." "available: up, check, status, info, ceph, buckets, upgrade, wait, bench, stop, kill, start, restart, logs, collect, down, purge, add-host, remove-host, ui" ;;
+      *)      usage_err "'$cmd' is not available in multi-host mode yet." "available: up, check, status, info, ceph, buckets, upgrade, reclaim, wait, bench, stop, kill, start, restart, logs, collect, down, purge, add-host, remove-host, ui" ;;
     esac
     return
   fi
@@ -140,6 +141,7 @@ main() {
     ceph)    cmd_ceph "${ARGS[@]}" ;;
     buckets) no_args; cmd_buckets ;;
     upgrade) cmd_upgrade "${ARGS[@]}" ;;
+    reclaim) cmd_reclaim "${ARGS[@]}" ;;
     shell)   cmd_shell ;;
     logs)    cmd_logs "${ARGS[@]}" ;;
     purge)   no_args; cmd_purge ;;
