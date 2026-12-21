@@ -170,6 +170,10 @@ defaults
   timeout client 10m
   timeout server 10m
   timeout check 3s
+  # An RGW that stops (an upgrade, a restart) refuses connections before
+  # the health check notices: try again, on another RGW.
+  retries 3
+  option redispatch 1
 frontend s3
   bind $(rgw_listen_ip):$C_rgw_lb_port
   default_backend rgws

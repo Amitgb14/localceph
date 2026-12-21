@@ -22,6 +22,7 @@ keep_existing_counts() {
 cmd_up() {
   now_us; UP_T0=$NOW_US
   [[ $(state_get fsid) ]] && FRESH=0 || FRESH=1
+  upgrade_pending_check
   other_cluster_check
   check_inputs
   ((FRESH)) || keep_existing_counts
