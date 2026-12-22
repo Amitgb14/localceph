@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **`rados <args>`** runs a rados command, like `ceph <args>`: `rados df`,
+  `rados -p POOL ls`, `rados -p POOL put OBJ - < FILE`. On several hosts
+  it runs once, on the first monitor host (a rados command may write).
 - `reclaim`: Ctrl-C no longer leaves an OSD stopped, half punched and
   unchecked with `noout` cleared. The OSD in progress finishes (checked
   and running again) and reclaim stops; a second Ctrl-C leaves at once

@@ -90,14 +90,17 @@ cmd_logs() {
   exec "$RT" logs "$@" "$(cname "$name")"
 }
 
-cmd_ceph() {
-  local m
+# cmd_tool <ceph|rados> [args...]: run a ceph tool in a monitor container.
+cmd_tool() {
+  local tool=$1 m; shift
   m=$(running_mon)
   [[ -n $m ]] || DIE_CODE=$EX_DOWN die "No monitor is running." "$0 up"
   local tty=()
   [[ -t 0 && -t 1 ]] && tty=(-t)
-  exec "$RT" exec -i "${tty[@]}" "$m" ceph "$@"
+  exec "$RT" exec -i "${tty[@]}" "$m" "$tool" "$@"
 }
+cmd_ceph() { cmd_tool ceph "$@"; }
+cmd_rados() { cmd_tool rados "$@"; }
 
 cmd_shell() {
   local m
@@ -275,6 +278,7 @@ Benchmarks (see: $0 bench --help):
 
 Tools:
   ceph <args>     Run a ceph command, e.g. '$0 ceph osd tree'
+  rados <args>    Run a rados command, e.g. '$0 rados df', '$0 rados -p POOL ls'
   buckets [--json]  List S3 buckets: size, quota, versioning, lifecycle
   shell           Open a shell with the ceph tools
   logs <daemon>   Show a daemon's log, e.g. '$0 logs osd.0 -f'

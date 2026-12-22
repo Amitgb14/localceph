@@ -75,6 +75,7 @@ Example output (each step shows how long it took, and the last line the total):
 | `reclaim [--osd IDS] [--quick] [--yes]` | Give the free space inside OSD image files back to the disk (see [OSD storage](#osd-storage)). |
 | `upgrade [--to RELEASE \| --image IMAGE] [--yes]` | Rolling upgrade to a newer Ceph while the cluster keeps serving (see [Upgrading Ceph](#upgrading-ceph)). |
 | `ceph <args>` | Run a ceph command, e.g. `./localceph.sh ceph osd tree`. |
+| `rados <args>` | Run a rados command, e.g. `./localceph.sh rados df` or `./localceph.sh rados -p mypool put obj - < file`. |
 | `buckets [--json]` | List S3 buckets with their size, quota, versioning and lifecycle. |
 | `shell` | Open a shell with the ceph tools (`ceph`, `rados`, `rbd`, `radosgw-admin`). |
 | `logs <daemon>` | Show a daemon's log, e.g. `./localceph.sh logs osd.0 -f`. |

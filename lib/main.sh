@@ -53,7 +53,7 @@ main() {
     profiles) cmd_profiles; return ;;
   esac
   case $cmd in
-    ceph|logs|shell|_node|add-host|ui|config|probe|ssh-setup|upgrade|reclaim) ARGS=("$@") ;;
+    ceph|rados|logs|shell|_node|add-host|ui|config|probe|ssh-setup|upgrade|reclaim) ARGS=("$@") ;;
     bench)
       # Bench parses its own options; only --profile matters before loading config.
       ARGS=()
@@ -101,7 +101,7 @@ main() {
   if [[ $cmd == probe ]]; then cmd_probe "${ARGS[@]}"; return; fi
   if [[ $cmd == ssh-setup ]]; then cmd_ssh_setup "${ARGS[@]}"; return; fi
   if [[ $cmd == _node ]]; then
-    if [[ ${ARGS[0]:-} != @(check|ps|images|reclaim-sizes|export-etc|ceph|rgwadmin|bucket-table|wait|bench|logs|collect) ]]; then
+    if [[ ${ARGS[0]:-} != @(check|ps|images|reclaim-sizes|export-etc|ceph|rados|rgwadmin|bucket-table|wait|bench|logs|collect) ]]; then
       exec 9>"$DATA_DIR/.lock"
       flock -w 600 9 || die "Another localceph action is running on $DATA_DIR."
     fi
@@ -117,6 +117,7 @@ main() {
       down)   no_args; cmd_down_multi ;;
       purge)  no_args; cmd_purge_multi ;;
       ceph)   cmd_ceph_multi "${ARGS[@]}" ;;
+      rados)  cmd_rados_multi "${ARGS[@]}" ;;
       buckets) no_args; cmd_buckets ;;
       upgrade) cmd_upgrade "${ARGS[@]}" ;;
       reclaim) cmd_reclaim "${ARGS[@]}" ;;
@@ -127,7 +128,7 @@ main() {
       collect) no_args; cmd_collect_multi ;;
       remove-host) cmd_remove_host "${ARGS[@]}" ;;
       add-host) cmd_add_host "${ARGS[@]}" ;;
-      *)      usage_err "'$cmd' is not available in multi-host mode yet." "available: up, check, status, info, ceph, buckets, upgrade, reclaim, wait, bench, stop, kill, start, restart, logs, collect, down, purge, add-host, remove-host, ui" ;;
+      *)      usage_err "'$cmd' is not available in multi-host mode yet." "available: up, check, status, info, ceph, rados, buckets, upgrade, reclaim, wait, bench, stop, kill, start, restart, logs, collect, down, purge, add-host, remove-host, ui" ;;
     esac
     return
   fi
@@ -139,6 +140,7 @@ main() {
     info)    no_args; cmd_info ;;
     wait)    no_args; cmd_wait ;;
     ceph)    cmd_ceph "${ARGS[@]}" ;;
+    rados)   cmd_rados "${ARGS[@]}" ;;
     buckets) no_args; cmd_buckets ;;
     upgrade) cmd_upgrade "${ARGS[@]}" ;;
     reclaim) cmd_reclaim "${ARGS[@]}" ;;

@@ -212,6 +212,8 @@ cmd_node() {
       set_ssd_classes; echo ok ;;
     ceph)
       ceph_cmd "$@" ;;
+    rados)
+      rados_cmd "$@" ;;
     bench)
       node_bench "$@" ;;
     ctl)

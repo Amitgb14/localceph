@@ -751,6 +751,14 @@ cmd_ceph_multi() {
   mon_run ceph "$@"
 }
 
+# rados on the first MON host only: unlike a ceph query, a rados command
+# may write (put, rm) or read stdin, so it is never run a second time.
+cmd_rados_multi() {
+  multi_setup
+  require_cluster
+  node_run "$M0" rados "$@"
+}
+
 cmd_wait_multi() {
   multi_setup
   require_cluster

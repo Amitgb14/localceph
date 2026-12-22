@@ -39,6 +39,7 @@ MON=3 OSD=3 RGW=1 ./localceph.sh up     # 3 monitors, 3 disks (OSDs), S3 on port
 ```bash
 ./localceph.sh status       # every daemon, then the cluster health
 ./localceph.sh ceph -s      # any ceph command works after "ceph"
+./localceph.sh rados df     # and any rados command after "rados"
 ```
 
 `HEALTH_OK` means all is well.

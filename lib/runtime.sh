@@ -131,6 +131,13 @@ ceph_cmd() {
   [[ -n $m ]] || DIE_CODE=$EX_DOWN die "No monitor is running." "./localceph.sh up"
   rt exec -i "$m" ceph --connect-timeout 15 "$@"
 }
+rados_cmd() {
+  local m
+  m=$(running_mon)
+  if [[ -z $m && -n $NODE ]]; then ctool rados "$@"; return; fi
+  [[ -n $m ]] || DIE_CODE=$EX_DOWN die "No monitor is running." "./localceph.sh up"
+  rt exec -i "$m" rados "$@"
+}
 rgwadmin_cmd() {
   local m
   m=$(running_mon)
