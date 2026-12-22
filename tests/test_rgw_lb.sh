@@ -158,6 +158,8 @@ has "bound to every address"         "$cfg" "  bind 0.0.0.0:7480"
 if command -v haproxy >/dev/null; then
   lb_cfg 127.0.0.1:8080 >"$TMP/h.cfg"
   haproxy -c -f "$TMP/h.cfg" >/dev/null 2>&1 && pass "haproxy accepts the config" || fail "haproxy accepts the config" "$(haproxy -c -f "$TMP/h.cfg" 2>&1)"
+else
+  echo "skip haproxy config check: no haproxy"
 fi
 
 # --- lb_endpoint -----------------------------------------------------------
