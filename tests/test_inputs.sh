@@ -7,7 +7,8 @@
 source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 unset MON MGR OSD RGW
-fresh() { set_defaults; NODE='' MULTI=0 ROOTLESS=0 NODE_OVR=(); }
+# OSD_HOSTS and TOT_OSD: set by parse_hosts before check_inputs in multi-host mode.
+fresh() { set_defaults; NODE='' MULTI=0 ROOTLESS=0 NODE_OVR=() OSD_HOSTS=1 TOT_OSD=1; }
 
 # --- check_inputs ----------------------------------------------------------
 fresh
@@ -94,6 +95,8 @@ popts; eq "no arguments" 0 "${#ARGS[@]}"
 dies "unknown option"          2 "Unknown option: --nope"           popts --nope
 dies "--timeout needs a value" 2 "--timeout needs a number"         popts --timeout
 dies "--timeout is a number"   2 "--timeout must be a number of seconds (got '1m')" popts --timeout 1m
+dies "--timeout= is a number"  2 "--timeout must be a number of seconds (got '')" popts --timeout=
+dies "--timeout '' is a number" 2 "--timeout must be a number"   popts --timeout ''
 dies "-o needs a file"         2 "-o needs a file name"             popts -o
 dies "--profile needs a name"  2 "--profile needs a name"           popts --profile
 ARGS=(); lives "no_args with none" no_args
