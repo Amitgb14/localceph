@@ -87,20 +87,35 @@ cname() { echo "$PREFIX-$1"; }
 
 container_state() { # prints running | stopped | absent
   local s
-  if ! s=$(rt inspect -f '{{.State.Running}}' "$(cname "$1")" 2>/dev/null); then
+  # A container of another cluster with this name counts as absent: it is
+  # not ours to stop, start or read.
+  if ! s=$(rt inspect -f '{{.State.Running}} {{index .Config.Labels "localceph.fsid"}}' "$(cname "$1")" 2>/dev/null) ||
+      [[ ${s#* } != "$(this_fsid)" || -z ${s#* } ]]; then
     echo absent
-  elif [[ $s == true ]]; then
+  elif [[ ${s%% *} == true ]]; then
     echo running
   else
     echo stopped
   fi
 }
 
-# list_containers <all|running> [type]: this host's (or this node's) containers.
-# Several simulated nodes may share one machine, so each node only sees its
-# own (label localceph.node); single-host mode sees the unlabelled ones.
+# this_fsid: the cluster this data directory (or, on a node of a multi-host
+# cluster, this node config) belongs to; empty when there is none yet.
+this_fsid() {
+  if [[ -n ${NODE:-} && -n ${C_node_fsid:-} ]]; then echo "$C_node_fsid"; else state_get fsid; fi
+}
+
+# list_containers <all|running> [type]: this cluster's containers on this
+# host (or this node). Several clusters may share one machine (each with its
+# own DATA_DIR), so only containers labelled with this cluster's fsid count:
+# down, purge and stop never touch another cluster's. Several simulated
+# nodes may share one machine too, so each node only sees its own (label
+# localceph.node); single-host mode sees the unlabelled ones.
 list_containers() {
-  local ps=(ps) filter=(--filter "label=localceph=1")
+  local fsid
+  fsid=$(this_fsid)
+  [[ -n $fsid ]] || return 0   # no cluster in this DATA_DIR: nothing is ours
+  local ps=(ps) filter=(--filter "label=localceph=1" --filter "label=localceph.fsid=$fsid")
   [[ $1 == all ]] && ps+=(-a)
   [[ -n ${2:-} ]] && filter+=(--filter "label=localceph.type=$2")
   rt "${ps[@]}" "${filter[@]}" --format '{{.Names}} {{index .Labels "localceph.node"}}' 2>/dev/null |
@@ -108,13 +123,29 @@ list_containers() {
 }
 our_containers() { list_containers all "${1:-}"; }
 
+# other_clusters: fsids of the other single-host clusters with containers
+# on this machine, one per line.
+other_clusters() {
+  local mine
+  mine=$(state_get fsid)
+  rt ps -a --filter label=localceph=1 --format '{{index .Labels "localceph.fsid"}} {{index .Labels "localceph.node"}}' 2>/dev/null |
+    awk -v f="$mine" '($2 == "" || $2 == "local") && $1 != f && !seen[$1]++ {print $1}'
+}
+
+# other_clusters_note: say that another cluster's containers were left alone.
+other_clusters_note() {
+  local f
+  for f in $(other_clusters); do
+    info "Left alone: the containers of another localceph cluster (fsid $f), whose data is not in $DATA_DIR."
+    info "  To act on it, set DATA_DIR to its folder. If that folder is gone: $RT rm -f \$($RT ps -aq --filter label=localceph.fsid=$f)"
+  done
+}
+
 # Container names are not namespaced per data directory, so a second
 # single-host cluster would reuse (and join) the first one's containers.
 other_cluster_check() {
-  local mine other
-  mine=$(state_get fsid)
-  other=$(rt ps -a --filter label=localceph=1 --format '{{index .Labels "localceph.fsid"}} {{index .Labels "localceph.node"}}' 2>/dev/null |
-    awk -v f="$mine" '($2 == "" || $2 == "local") && $1 != f {print $1; exit}')
+  local other
+  other=$(other_clusters | head -n 1)
   [[ -z $other ]] && return
   die "Another localceph cluster (fsid $other) already has containers on this machine; its data is not in $DATA_DIR." \
     "use that cluster's DATA_DIR (default ~/.local/share/localceph), or stop it first: DATA_DIR=<its folder> $0 purge"

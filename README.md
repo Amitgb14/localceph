@@ -648,7 +648,11 @@ state                                          # fsid, image, S3 keys
 ```
 
 Containers are named `localceph-<daemon>` (e.g. `localceph-osd.0`), use host
-networking, and carry the label `localceph=1`.
+networking, and carry the labels `localceph=1` and `localceph.fsid=<fsid>`.
+Every command acts only on the containers of the cluster in its `DATA_DIR`
+(the fsid in `state`): `down`, `purge` or `stop` run with another `DATA_DIR`
+leave a running cluster alone, and say so. One machine runs one single-host
+cluster at a time (the names are shared), so `up` refuses to start a second.
 
 ## Ports
 

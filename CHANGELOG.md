@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- **Commands only touch their own cluster.** `down`, `purge`, `stop`,
+  `kill`, `logs` and `ceph` acted on every `localceph-*` container on the
+  machine, whatever `DATA_DIR` they ran with: a `down` with an empty or
+  wrong `DATA_DIR` stopped another cluster. Now they only see containers
+  labelled with the fsid in their `DATA_DIR` (or, on a node of a
+  multi-host cluster, in its node config), and say when another
+  cluster's containers were left alone, with how to remove them if that
+  cluster's folder is gone.
+
 - **S3 buckets from the config.** `buckets = models:quota=50G,
   logs:expire=7, backups:versioning:noncurrent=30` makes `up` create each
   bucket (owned by `s3_user`) and match its quota, object limit,

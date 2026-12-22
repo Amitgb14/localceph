@@ -21,7 +21,7 @@ cmd_profiles() {
 cmd_down() {
   local list
   list=$(our_containers)
-  [[ -n $list ]] || { info "Nothing is running."; return 0; }
+  [[ -n $list ]] || { info "Nothing is running."; other_clusters_note; return 0; }
   # Stop OSDs from being marked out (and data from rebalancing) while down.
   [[ -n $(running_mon) ]] && ceph_cmd osd set noout >/dev/null 2>&1 || true
   local t c
@@ -46,7 +46,7 @@ cmd_purge() {
   list=$(our_containers)
   devs=$(cat "$DATA_DIR"/osd/ceph-*/localceph-device 2>/dev/null || true)
   if [[ -z $list && ! -e $DATA_DIR ]]; then
-    info "Nothing to purge."; return 0
+    info "Nothing to purge."; other_clusters_note; return 0
   fi
   if ((!yes)) && [[ ! -t 0 ]]; then
     usage_err "purge needs confirmation, but there is no terminal to ask on." "$0 purge --yes"
