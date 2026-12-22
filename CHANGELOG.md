@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- `reclaim`: Ctrl-C no longer leaves an OSD stopped, half punched and
+  unchecked with `noout` cleared. The OSD in progress finishes (checked
+  and running again) and reclaim stops; a second Ctrl-C leaves at once
+  with `noout` still set while that OSD finishes on its own.
+
 - **`reclaim`** gives the free space inside OSD image files back to the
   disk. An OSD file only grows (Ceph sends no discards to a file). One OSD
   at a time, once Ceph says it may stop: RGW garbage collection first,

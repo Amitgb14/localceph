@@ -76,6 +76,11 @@ reclaim_osd() {
   [[ -f $dir/done ]] || die "osd.$id is not on this host."
   [[ ! -f $dir/localceph-device && ! -L $dir/block ]] || die "osd.$id is on a disk, not in a file."
   before=$(alloc_bytes "$dir/block")
+  # Stopping, punching, checking and starting must not be cut short by a
+  # Ctrl-C on the controller (that would leave the OSD stopped and
+  # unchecked): the runtime gets its own session, out of the terminal's
+  # reach. This runs in a process of its own, so rt changes nowhere else.
+  if command -v setsid >/dev/null; then rt() { setsid -w "$RT" "$@" 9>&-; }; fi
   run rt stop -t 60 "$(cname "osd.$id")" >/dev/null || true
   out=$(rt run --rm -i --net=host "${VOLS[@]}" --entrypoint python3 "$IMAGE" \
           - "/var/lib/ceph/osd/ceph-$id" "$mode" <<<"$RECLAIM_PY" 2>>"$LOG") || rc=$?
@@ -84,7 +89,14 @@ reclaim_osd() {
     die "osd.$id: fsck failed after punching its free space: it stays stopped." \
       "see $LOG; nothing else was changed"
   fi
-  start_osd_id "$id"
+  # Its container is only stopped: start that one (start_daemon would read
+  # a failed inspect as "no container" and try to create a second one).
+  local started=0
+  for _ in 1 2 3 4 5; do
+    if run rt start "$(cname "osd.$id")"; then started=1; break; fi
+    sleep 2
+  done
+  ((started)) || die "osd.$id did not start again after reclaiming it." "start it: $0 start osd.$id; see $LOG"
   ((rc == 0 || rc == 11)) || die "osd.$id: $(tail -n 1 <<<"$out")" "it was not changed and runs again; see $LOG"
   after=$(alloc_bytes "$dir/block")
   echo "osd.$id $before $after"
@@ -222,31 +234,50 @@ cmd_reclaim() {
   u_ceph osd set noout >/dev/null 2>&1 || true
   # Any way out (a timeout, Ctrl-C) unsets noout again, unless an OSD was
   # left stopped on purpose (reclaim_fail). Chained to multi_setup's trap.
-  RECLAIM_NOOUT=1
+  RECLAIM_NOOUT=1 RECLAIM_STOP=0 RECLAIM_CUR=''
   local prev=''
   eval "set -- $(trap -p EXIT)"
   (($# >= 3)) && prev=$3
   # shellcheck disable=SC2064 # $prev now, the flag at exit
   trap "reclaim_noout_off; $prev" EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
-  local k res before after freed=0
+  trap reclaim_interrupt INT TERM
+  local k res before after freed=0 done_n=0 rc pid out=$DATA_DIR/.reclaim.out
   for k in "${!list[@]}"; do
     name=${list[$k]} hi=${hosts[$k]}
     step "$name"
     ok_to_stop "${name#osd.}"
+    # The OSD stops, is punched, checked and started in the background:
+    # a background job ignores Ctrl-C, so it always ends (reclaim_interrupt).
+    RECLAIM_CUR=$name
     if ((MULTI)); then
-      res=$(node_run "$hi" reclaim "${name#osd.}" "$mode" </dev/null) || { end_step_fail; reclaim_fail "$hi" "$name"; }
+      node_run "$hi" reclaim "${name#osd.}" "$mode" </dev/null >"$out" &
     else
-      res=$(reclaim_osd "${name#osd.}" "$mode") || { end_step_fail; reclaim_fail "$hi" "$name"; }
+      (reclaim_osd "${name#osd.}" "$mode") </dev/null >"$out" &
     fi
+    pid=$!
+    while :; do
+      rc=0; wait "$pid" || rc=$?
+      if kill -0 "$pid" 2>/dev/null; then continue; fi  # a signal ended the wait, not the job
+      if ((rc > 128)); then rc=0; wait "$pid" || rc=$?; fi  # the job ended during the trap
+      break
+    done
+    res=$(<"$out"); rm -f "$out"
+    RECLAIM_CUR=''
+    ((rc == 0)) || { end_step_fail; reclaim_fail "$hi" "$name"; }
     read -r _ before after <<<"$(tail -n 1 <<<"$res")"
     wait_until "$t" "$name to come back" u_ready "$hi" "$name"
     wait_until "$t" "every PG to be active again" pgs_active
-    freed=$((freed + before - after))
+    freed=$((freed + before - after)) done_n=$((done_n + 1))
     step_ok "$(human_bytes "$before") → $(human_bytes "$after")"
+    if ((RECLAIM_STOP)); then break; fi
   done
   reclaim_noout_off
+  if ((RECLAIM_STOP)); then
+    echo
+    warn "Stopped after $done_n of ${#list[@]} OSD(s); freed $(human_bytes "$freed") on disk." \
+      "Run '$0 reclaim' again for the rest."
+    exit 130
+  fi
 
   step "Finishing"
   local h
@@ -264,6 +295,27 @@ reclaim_noout_off() {
   ((RECLAIM_NOOUT)) || return 0
   RECLAIM_NOOUT=0
   u_ceph osd unset noout >/dev/null 2>&1 || true
+}
+
+# Ctrl-C (or TERM). Between OSDs: leave now (noout is unset on the way
+# out). While an OSD is stopped: finish it first, it must be checked and
+# running again; a second Ctrl-C leaves at once, with noout still set,
+# while that OSD finishes on its own.
+reclaim_interrupt() {
+  [[ -n $RECLAIM_CUR ]] || exit 130
+  if ((RECLAIM_STOP)); then
+    RECLAIM_NOOUT=0
+    IN_STEP=0
+    printf '\n%s⚠ Left while %s is being reclaimed: it carries on, and starts again on its own once it is checked.%s\n' \
+      "$C_YLW" "$RECLAIM_CUR" "$C_RST" >&2
+    printf "  noout stays set: once '%s status' shows %s up, run '%s ceph osd unset noout'.\n" "$0" "$RECLAIM_CUR" "$0" >&2
+    log "reclaim: left during $RECLAIM_CUR; noout stays set"
+    exit 130
+  fi
+  RECLAIM_STOP=1
+  printf '\n%s\n' "Stopping after $RECLAIM_CUR: it is checked and started again first (Ctrl-C again to leave now)." >&2
+  printf '[%d/%d] %-34s' "$STEP" "$STEPS" "$RECLAIM_CUR "
+  log "reclaim: interrupted during $RECLAIM_CUR; stopping after it"
 }
 
 # After a failed OSD: noout stays set only if the OSD stays stopped.

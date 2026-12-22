@@ -713,7 +713,10 @@ connection on another RGW).
   `fsck --deep` checks every byte before the OSD starts again. It also
   runs RGW's garbage collection first, so recently deleted S3 objects
   count. With one copy of the data (`pool_size = 1`), it is unavailable
-  for those seconds.
+  for those seconds. Ctrl-C lets the OSD in progress finish (checked and
+  running again) and then stops; a second Ctrl-C leaves at once, and
+  that OSD still finishes on its own, with `noout` left set until you
+  unset it.
 - **Disks**: list them in `osd_devices`, one per OSD in order. Needs root
   (`sudo`). A disk that has a filesystem, partitions or other signatures is
   refused unless `FORCE=1` is set. If there are more OSDs than disks, the
