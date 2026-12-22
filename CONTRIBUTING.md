@@ -84,6 +84,13 @@ in, then work on `http://localhost:5173`.
 
 ## Testing your change
 
+CI runs on every pull request (`.github/workflows/ci.yml`): bash syntax,
+ShellCheck (errors), the tests in `tests/`, the web UI build, and a smoke
+test that runs a real cluster with podman on one host (`up` with 3 OSDs
+and an RGW, RADOS and S3 writes and reads, `down`, `up` again with the
+data still there, `purge`). On failure, the `collect` bundle is attached
+to the run. CI does not cover several hosts, disks, docker or benchmarks.
+
 A few script functions have tests in `tests/` that need no cluster: run
 each with `bash tests/<file>.sh`. They load the script's functions without
 running a command. Most of the script has none yet, so please also test by
