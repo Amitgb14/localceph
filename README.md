@@ -1,5 +1,7 @@
 # localceph
 
+[![CI](https://github.com/Amitgb14/localceph/actions/workflows/ci.yml/badge.svg)](https://github.com/Amitgb14/localceph/actions/workflows/ci.yml)
+
 A disposable Ceph cluster on one machine, in one command.
 
 ```bash

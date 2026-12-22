@@ -1,0 +1,142 @@
+# Every pull request and every push to main: lint and unit tests, the web
+# UI build, and a smoke test that runs a real cluster with podman (up, RADOS
+# and S3 I/O, down, up again with the data still there, purge).
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    name: Lint and unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bash syntax
+        run: for f in localceph.sh release.sh lib/*.sh tests/*.sh; do bash -n "$f" || exit 1; done
+
+      - name: ShellCheck
+        run: |
+          shellcheck --version
+          shellcheck -S error localceph.sh release.sh lib/*.sh tests/*.sh
+
+      - name: Unit tests
+        run: |
+          rc=0
+          for t in tests/test_*.sh; do
+            echo "::group::$t"
+            bash "$t" || rc=1
+            echo "::endgroup::"
+          done
+          exit "$rc"
+
+  ui:
+    name: Web UI build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ui
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+      - run: npm run build
+
+  smoke:
+    name: Smoke test (podman, one host)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      LC: ./localceph.sh
+      DATA: /home/runner/.local/share/localceph
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Runtime
+        run: |
+          podman version
+          aws --version
+          df -h / && free -h && nproc
+
+      - name: Config
+        # Small image files: the runner has about 14G free.
+        run: |
+          printf 'osd_size = 4G\n' >localceph.conf
+          cat localceph.conf
+
+      - name: check
+        run: $LC check
+
+      - name: up (1 MON, 3 OSDs, 1 RGW)
+        run: MON=1 OSD=3 RGW=1 $LC up --wait-healthy --timeout 600
+
+      - name: status
+        run: |
+          $LC status
+          $LC ceph osd tree
+
+      - name: RADOS write and read
+        run: |
+          head -c 8M /dev/urandom >/tmp/obj
+          $LC ceph osd pool create ci 8
+          $LC ceph osd pool application enable ci rados
+          podman exec -i localceph-mon.a rados -p ci put obj - </tmp/obj
+          podman exec -i localceph-mon.a rados -p ci get obj - | cmp - /tmp/obj
+
+      - name: S3 write and read
+        run: |
+          . "$DATA/env"
+          aws s3 mb s3://localceph-ci
+          aws s3 cp /tmp/obj s3://localceph-ci/obj
+          aws s3 cp s3://localceph-ci/obj /tmp/obj.s3
+          cmp /tmp/obj /tmp/obj.s3
+          aws s3 ls s3://localceph-ci
+
+      - name: down, then up again
+        run: |
+          $LC down
+          test -z "$(podman ps -q --filter label=localceph=1)"
+          MON=1 OSD=3 RGW=1 $LC up --wait-healthy --timeout 600
+
+      - name: Data kept across down and up
+        run: |
+          podman exec -i localceph-mon.a rados -p ci get obj - | cmp - /tmp/obj
+          . "$DATA/env"
+          aws s3 cp s3://localceph-ci/obj /tmp/obj.s3b
+          cmp /tmp/obj /tmp/obj.s3b
+
+      - name: collect (on failure)
+        if: failure()
+        run: $LC collect -o /tmp/localceph-collect.tar.gz || true
+
+      - name: Upload the collect bundle
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: localceph-collect
+          path: /tmp/localceph-collect.tar.gz
+          if-no-files-found: ignore
+
+      - name: purge
+        if: always()
+        run: |
+          $LC purge --yes
+          test -z "$(podman ps -aq --filter label=localceph=1)"
+          test ! -e "$DATA"
