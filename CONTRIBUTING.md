@@ -84,15 +84,30 @@ in, then work on `http://localhost:5173`.
 
 ## Testing your change
 
-A few script functions have tests in `tests/` that need no cluster: run
-each with `bash tests/<file>.sh`. They load the script's functions without
-running a command. Most of the script has none yet, so please also test by
+Tests in `tests/` need no cluster or container runtime: run them all with
+`bash tests/run.sh`, or one file with `bash tests/<file>.sh`. GitHub Actions
+runs them on every pull request (`.github/workflows/tests.yml`), with
+openssl, python3 and haproxy installed so that no test is skipped. They load the
+script's functions without running a command, and cover settings, options,
+config files, host lists, the generated `ceph.conf`, redaction, erasure-coded
+pools, S3 over TLS and the balancer, and buckets. Ceph, S3 and containers
+are faked: a test replaces a function such as `ceph_cmd` or `s3_req` with
+one that answers from a table and records what it was asked.
+
+To add tests, start a `tests/test_<topic>.sh` with
+`source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"`, use its helpers (`eq`,
+`ok`, `no`, `dies`, `lives`) and end it with `finish`. Check that a new test
+fails without your change: `LOCALCEPH_SH=/path/to/old/localceph.sh bash
+tests/<file>.sh` runs it against another copy of the script (with its
+`lib/` folder next to it, e.g. a second checkout).
+
+Anything that starts containers has no tests yet, so please also test by
 hand and say how in your pull request:
 
-- **Script**: `for f in localceph.sh lib/*.sh; do bash -n "$f"; done`, then
-  run what you changed against a real cluster: at least `up`, `status`, and
-  `purge`; for benchmarks, a short run (`--time 10`). For error paths,
-  check the message and the exit code.
+- **Script**: `for f in localceph.sh lib/*.sh; do bash -n "$f"; done` and
+  `bash tests/run.sh`, then run what you changed against a real cluster: at
+  least `up`, `status`, and `purge`; for benchmarks, a short run
+  (`--time 10`). For error paths, check the message and the exit code.
 - **Several hosts**: if you change multi-host code, say whether you tested
   on real machines or with simulated hosts on one machine.
 - **Web UI**: `npm run build` must pass with no errors. Check the page in

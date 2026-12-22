@@ -1,0 +1,52 @@
+# Runs the tests in tests/ (no cluster or containers needed) on every push
+# and pull request.
+name: tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash # -eo pipefail: a failing command in a pipe fails the step
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      # openssl and python3 come with the runner. haproxy lets the balancer
+      # test check its config (tests that need a missing tool skip), and
+      # bsdextrautils has column, which the buckets table uses.
+      - name: Install tools
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends haproxy bsdextrautils
+          # sed, not head: head stops reading, and pipefail turns that into an error.
+          openssl version; python3 --version; command -v column
+          haproxy -v | sed -n 1p; bash --version | sed -n 1p
+
+      - name: Syntax check
+        run: for f in localceph.sh lib/*.sh tests/*.sh; do bash -n "$f"; done
+
+      - name: Run the tests
+        run: bash tests/run.sh | tee "$RUNNER_TEMP/tests.log"
+
+      # A test that skips (no openssl, python3 or haproxy) would hide a gap.
+      - name: No skipped tests
+        run: |
+          if grep -E '^skip' "$RUNNER_TEMP/tests.log"; then
+            echo "::error::some tests were skipped"
+            exit 1
+          fi

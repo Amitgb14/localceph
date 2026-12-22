@@ -4,24 +4,7 @@
 # runtime needed: the script's functions are loaded without running main.
 #
 #   bash tests/test_dev_gc_disk_check.sh
-set -uo pipefail
-
-HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-SCRIPT=$HERE/../localceph.sh
-TMP=$(mktemp -d)
-cleanup() { rm -rf "$TMP"; }
-trap cleanup EXIT
-
-# Load every function (localceph.sh and lib/); sourced, it runs no command.
-# shellcheck disable=SC1090
-source "$SCRIPT"
-set +eE
-trap - ERR
-trap cleanup EXIT
-
-FAILS=0
-pass() { printf 'ok   %s\n' "$1"; }
-fail() { printf 'FAIL %s\n' "$1"; [[ -n ${2:-} ]] && printf '     %s\n' "$2"; FAILS=$((FAILS + 1)); }
+source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"
 
 reset_checks() { CHK_ST=() CHK_NM=() CHK_DT=() CHK_FX=(); }
 
@@ -104,6 +87,4 @@ DF_TOTAL=$((1000 * G)) DF_AVAIL=$((900 * G))
 check_file_space 1
 expect "plenty of space passes" PASS "may grow by 30G, 900G free"
 
-echo
-if ((FAILS)); then echo "$FAILS test(s) failed"; exit 1; fi
-echo "all tests passed"
+finish

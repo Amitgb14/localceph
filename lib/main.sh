@@ -12,6 +12,7 @@ ARGS=()
 # their arguments through untouched.
 parse_opts() {
   ARGS=()
+  local timeout_given=0
   while (($# > 0)); do
     case $1 in
       --json)          OPT_JSON=1 ;;
@@ -19,8 +20,8 @@ parse_opts() {
       --wait-healthy)  OPT_WAIT_HEALTHY=1 ;;
       --wait)          OPT_WAIT=1 ;;
       --no-wait)       OPT_WAIT=0 ;;
-      --timeout)       (($# > 1)) || usage_err "--timeout needs a number of seconds."; OPT_TIMEOUT=$2; shift ;;
-      --timeout=*)     OPT_TIMEOUT=${1#*=} ;;
+      --timeout)       (($# > 1)) || usage_err "--timeout needs a number of seconds."; OPT_TIMEOUT=$2; timeout_given=1; shift ;;
+      --timeout=*)     OPT_TIMEOUT=${1#*=}; timeout_given=1 ;;
       --profile)       (($# > 1)) || usage_err "--profile needs a name: ${PROFILE_NAMES[*]}."; OPT_PROFILE=$2; shift ;;
       --profile=*)     OPT_PROFILE=${1#*=} ;;
       --layout)        (($# > 1)) || usage_err "--layout needs a name or file."; OPT_LAYOUT=$2; shift ;;
@@ -35,7 +36,8 @@ parse_opts() {
     esac
     shift
   done
-  if [[ -n $OPT_TIMEOUT ]]; then
+  # An empty value is an error too, not a quiet fallback to the default.
+  if ((timeout_given)); then
     is_num "$OPT_TIMEOUT" || usage_err "--timeout must be a number of seconds (got '$OPT_TIMEOUT')."
   fi
 }

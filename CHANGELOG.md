@@ -44,6 +44,8 @@
   files; it now adds what existing (sparse) files can still grow by, and
   warns when that would reach the monitor's low-space warning
   (`MON_DISK_LOW`), not only when it would fill the disk.
+- `--timeout=` with no number is now an error (exit 2), like `--timeout 1m`.
+  It was quietly ignored, so the default timeout applied.
 - `up` no longer logs `Error EINVAL: unrecognized config option
   'bluestore_bluefs_warn_ratio'` on squid and tentacle: the option is new in
   umbrella (v21), so it is now set only on releases that have it.
