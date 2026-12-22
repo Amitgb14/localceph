@@ -87,7 +87,10 @@ in, then work on `http://localhost:5173`.
 Tests in `tests/` need no cluster or container runtime: run them all with
 `bash tests/run.sh`, or one file with `bash tests/<file>.sh`. They load the
 script's functions without running a command, and cover settings, options,
-config files, host lists, the generated `ceph.conf` and redaction.
+config files, host lists, the generated `ceph.conf`, redaction, erasure-coded
+pools, S3 over TLS and the balancer, and buckets. Ceph, S3 and containers
+are faked: a test replaces a function such as `ceph_cmd` or `s3_req` with
+one that answers from a table and records what it was asked.
 
 To add tests, start a `tests/test_<topic>.sh` with
 `source "$(dirname "${BASH_SOURCE[0]}")/lib.sh"`, use its helpers (`eq`,
