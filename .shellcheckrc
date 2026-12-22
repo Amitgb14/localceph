@@ -1,0 +1,2 @@
+# lib/*.sh are sourced by localceph.sh (bash 4.3+) and have no shebang.
+shell=bash
