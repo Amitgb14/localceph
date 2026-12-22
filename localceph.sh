@@ -39,7 +39,7 @@ declare -A RELEASE_TAGS=(
 # The code lives in lib/, next to this file (a symlink to this file works
 # too). Sourced in this order; each file only defines functions and settings.
 LOCALCEPH_LIB=$(dirname "$(realpath "${BASH_SOURCE[0]}")")/lib
-LOCALCEPH_PARTS=(output config runtime helpers checks daemons rgw-lb ec buckets up json control
+LOCALCEPH_PARTS=(output config runtime helpers checks daemons rgw-lb ec racks buckets upgrade reclaim up json control
                  node multi bench multi-qa multi-bench collect commands
                  config-edit hosts main)
 for _part in "${LOCALCEPH_PARTS[@]}"; do

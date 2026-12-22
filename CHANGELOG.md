@@ -2,6 +2,49 @@
 
 ## Unreleased
 
+- **`rados <args>`** runs a rados command, like `ceph <args>`: `rados df`,
+  `rados -p POOL ls`, `rados -p POOL put OBJ - < FILE`. On several hosts
+  it runs once, on the first monitor host (a rados command may write).
+- `reclaim`: Ctrl-C no longer leaves an OSD stopped, half punched and
+  unchecked with `noout` cleared. The OSD in progress finishes (checked
+  and running again) and reclaim stops; a second Ctrl-C leaves at once
+  with `noout` still set while that OSD finishes on its own.
+
+- **`reclaim`** gives the free space inside OSD image files back to the
+  disk. An OSD file only grows (Ceph sends no discards to a file). One OSD
+  at a time, once Ceph says it may stop: RGW garbage collection first,
+  then BlueStore's free areas (`free-dump`) become holes in the file
+  (`fallocate` punch-hole, size kept), and `fsck --deep` (or `--quick`)
+  checks it before it starts again; a failed check leaves it stopped.
+  OSDs on disks are left alone. One host or several.
+
+- **Rolling upgrades.** `upgrade --to RELEASE` (or `--image`) moves a
+  running cluster to a newer Ceph while it keeps serving: monitors one at
+  a time, managers (standbys first), OSDs one host at a time after
+  `ok-to-stop` with every PG active again before the next, then RGWs;
+  `noout` during, `require-osd-release` after, and the config's `version`
+  updated. Checks first: PGs active+clean, the image on every host,
+  forward only and at most two releases. Interrupted, it continues on the
+  next `upgrade`, and `up` refuses until then. One host or several.
+- The S3 balancer retries a refused connection on another RGW (`retries
+  3`, `option redispatch`): restarting an RGW no longer fails requests
+  sent in the seconds before the health check notices.
+
+- **Racks.** `racks = r1: n1 n2, r2: n3 n4, r3: n5 n6` (or `<host>.rack`)
+  puts each host under its rack in CRUSH, and replicated pools (and new
+  ones, such as RGW's) keep one copy per rack, so a whole rack can fail.
+  Erasure-coded pools made afterwards put one chunk per rack when there
+  are k+m racks. `check` refuses hosts with OSDs and no rack, and a
+  `pool_size` above the number of racks; it warns about racks of very
+  different sizes, and `production` needs 3. `stop`/`start rack:r1` test a
+  rack failure; `add-host --rack` and `remove-host` keep `racks` in step,
+  and `remove-host` refuses to leave too few racks for the pools. Removing
+  `racks` puts the hosts back under the root. `status` shows each host's
+  rack.
+- Erasure coding docs: with m = 1 Ceph keeps writing while a chunk is
+  missing (min_size is k, not k+1 as the README said), with no spare left;
+  `production` now warns about m = 1.
+
 - **S3 buckets from the config.** `buckets = models:quota=50G,
   logs:expire=7, backups:versioning:noncurrent=30` makes `up` create each
   bucket (owned by `s3_user`) and match its quota, object limit,

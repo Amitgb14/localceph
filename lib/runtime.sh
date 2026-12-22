@@ -131,6 +131,13 @@ ceph_cmd() {
   [[ -n $m ]] || DIE_CODE=$EX_DOWN die "No monitor is running." "./localceph.sh up"
   rt exec -i "$m" ceph --connect-timeout 15 "$@"
 }
+rados_cmd() {
+  local m
+  m=$(running_mon)
+  if [[ -z $m && -n $NODE ]]; then ctool rados "$@"; return; fi
+  [[ -n $m ]] || DIE_CODE=$EX_DOWN die "No monitor is running." "./localceph.sh up"
+  rt exec -i "$m" rados "$@"
+}
 rgwadmin_cmd() {
   local m
   m=$(running_mon)
@@ -172,7 +179,7 @@ start_daemon() {
     # (several simulated nodes can share one machine and its hostname).
     case $type in
       osd)
-        nodeargs=(--public-addr "$C_host_ip" --crush-location "root=default host=$NODE")
+        nodeargs=(--public-addr "$C_host_ip" --crush-location "root=default${C_node_rack:+ rack=$C_node_rack} host=$NODE")
         [[ -z $C_cluster_network ]] && nodeargs+=(--cluster-addr "$C_host_ip") ;;
       mgr) nodeargs=(--public-addr "$C_host_ip") ;;
     esac

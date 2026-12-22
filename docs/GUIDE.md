@@ -39,6 +39,7 @@ MON=3 OSD=3 RGW=1 ./localceph.sh up     # 3 monitors, 3 disks (OSDs), S3 on port
 ```bash
 ./localceph.sh status       # every daemon, then the cluster health
 ./localceph.sh ceph -s      # any ceph command works after "ceph"
+./localceph.sh rados df     # and any rados command after "rados"
 ```
 
 `HEALTH_OK` means all is well.
@@ -130,6 +131,27 @@ HTTPS, bucket names in the host need a name with a dot:
 each connection to an RGW that is up. To turn either off:
 `./localceph.sh config set rgw_tls=false` (or `rgw_lb=false`), then `up`.
 
+**Move to a newer Ceph without starting over:**
+
+```bash
+./localceph.sh upgrade --to umbrella
+```
+
+It restarts each part of the cluster on the new release, one at a time,
+while the cluster keeps working; your data stays. If it stops halfway, run
+`./localceph.sh upgrade` again to finish. Ceph only goes forward, at most
+two releases at a time.
+
+**Get disk space back after deleting objects:**
+
+```bash
+./localceph.sh reclaim
+```
+
+The cluster's storage file does not shrink by itself when you delete
+objects. `reclaim` gives the unused space back to your disk, one storage
+daemon at a time, checking the data before it starts again.
+
 ## 4. Stop, start, delete
 
 | You want to... | Run |
@@ -213,6 +235,17 @@ Add or remove a machine later:
 ./localceph.sh add-host node4=192.168.1.14 --osd 4
 ./localceph.sh remove-host node3      # moves its data away first
 ```
+
+**Machines in racks:** tell localceph which machines share a rack, and
+each copy of the data goes to a different rack:
+
+```ini
+racks = r1: node1 node2, r2: node3 node4, r3: node5 node6
+```
+
+Then `./localceph.sh up`. Try a rack failure with
+`./localceph.sh stop rack:r1`, and `start rack:r1` to bring it back. New
+machines join a rack with `add-host node7=192.168.1.17 --osd 4 --rack r1`.
 
 ## 7. Benchmarks
 

@@ -47,6 +47,7 @@ parse_hosts() {
     ((HN_MON[$name] <= 1)) || usage_err "$name: at most 1 MON per host in multi-host mode."
     ((HN_MGR[$name] <= 1)) || usage_err "$name: at most 1 MGR per host in multi-host mode."
   done
+  parse_racks
   host_totals
   ((TOT_MON > 0)) || usage_err "No host runs a MON." "per_host = mon=1 ..."
   # Default public network: exactly the hosts' addresses.
@@ -71,6 +72,7 @@ host_totals() {
     ((HN_OSD[$name] > 0)) && OSD_HOSTS=$((OSD_HOSTS + 1))
   done
   POOL_DOMAINS=$OSD_HOSTS
+  rack_totals # racks: copies go to different racks instead
   for i in "${!HOST_NAMES[@]}"; do
     if ((HN_MON[${HOST_NAMES[$i]}] > 0)); then M0=$i; break; fi
   done
@@ -137,7 +139,8 @@ node_conf() { # <index>
   echo "node_fsid = $FSID"
   echo "node_image = $IMAGE"
   echo "node_hosts = ${#HOST_NAMES[@]}"
-  echo "node_domains = $OSD_HOSTS"
+  echo "node_domains = $POOL_DOMAINS"
+  echo "node_rack = ${HN_RACK[$name]:-}"
   echo "node_peers = $(IFS=,; echo "${peers[*]}")"
   echo "mon = ${HN_MON[$name]}"
   echo "mgr = ${HN_MGR[$name]}"
@@ -388,7 +391,8 @@ multi_checks() {
   elif [[ -n $mtus ]]; then
     chk PASS "mtu" "$mtus on every host"
   fi
-  run_layout_checks "$TOT_MON" "$TOT_MGR" "$TOT_OSD" "$TOT_RGW" "${#HOST_NAMES[@]}" "$OSD_HOSTS"
+  run_layout_checks "$TOT_MON" "$TOT_MGR" "$TOT_OSD" "$TOT_RGW" "${#HOST_NAMES[@]}" "$POOL_DOMAINS"
+  rack_checks
   # Merge the host files into the same arrays, prefixing the host.
   CLUSTER_N=${#CHK_ST[@]}
   local st nm dt fx tag
@@ -439,12 +443,14 @@ cmd_up_multi() {
   now_us; UP_T0=$NOW_US
   HOSTS_MODE=up
   multi_setup
+  upgrade_pending_check
   check_inputs
   local fresh=1 join=()
   [[ $(state_get keys_done) == 1 ]] && fresh=0 join=(join)
-  local bsteps=0
+  local bsteps=0 rsteps=0
   ((TOT_RGW > 0)) && bucket_setup_wanted && bsteps=1
-  STEPS=$((6 + fresh + (TOT_RGW > 0) + ($(pool_list | count_lines) > 0) + (${#ADDED[@]} > 0) + bsteps))
+  if ((RACKS > 0)) || [[ $(state_get racks_on) == 1 ]]; then rsteps=1; fi
+  STEPS=$((6 + fresh + (TOT_RGW > 0) + ($(pool_list | count_lines) > 0) + (${#ADDED[@]} > 0) + bsteps + rsteps))
   printf '%s%s hosts%s, profile %s:\n' "$C_BLD" "${#HOST_NAMES[@]}" "$C_RST" "$PROFILE"
   multi_header
 
@@ -530,6 +536,22 @@ cmd_up_multi() {
   done
   step_ok "$(IFS=,; echo "${per[*]}" | sed 's/,/, /g')"
 
+  if ((rsteps)); then
+    # Before the pools: new pools then start with copies in different racks.
+    step "$( ((RACKS > 0)) && echo "Placing hosts in racks" || echo "Taking hosts out of racks")"
+    local rr args=()
+    mapfile -t args < <(rack_args)
+    rr=$(mon_run racks "${args[@]}" 2>>"$LOG" </dev/null | tail -n 1) || die "Could not set up the racks in CRUSH." "see $LOG"
+    if ((RACKS > 0)); then state_set racks_on 1; else state_set racks_on 0; fi
+    # pool_size auto follows the number of racks (up to 3).
+    if ((!fresh)) && [[ $C_pool_size == auto ]]; then
+      local ps
+      ps=$(mon_run pool-size "$(pool_size)" 2>>"$LOG" </dev/null | tail -n 1) || warn "Could not change the pools to $(pool_size) copies (see $LOG)."
+      [[ -z $ps || $ps == unchanged ]] || rr+="; pools now keep $(pool_size) copies: $ps"
+    fi
+    step_ok "$rr"
+  fi
+
   if [[ -n $(pool_list) ]]; then
     step "Creating pools"
     step_ok "$(mon_run pools 2>>"$LOG" | tail -n 1)"
@@ -538,7 +560,7 @@ cmd_up_multi() {
   if ((!fresh && ${#ADDED[@]} + ${#GROWN[@]} > 0)) && [[ $C_pool_size == auto ]]; then
     local ps
     ps=$(mon_run pool-size "$(pool_size)" 2>>"$LOG" </dev/null | tail -n 1) || warn "Could not change the pools to $(pool_size) copies (see $LOG)."
-    [[ -z $ps || $ps == unchanged ]] || info "  Pools now keep $(pool_size) copies (pool_size auto, $OSD_HOSTS OSD hosts): $ps"
+    [[ -z $ps || $ps == unchanged ]] || info "  Pools now keep $(pool_size) copies (pool_size auto, $POOL_DOMAINS ${FAILURE_DOMAIN}s with OSDs): $ps"
   fi
 
   if ((TOT_RGW > 0)); then
@@ -614,7 +636,7 @@ cmd_status_multi() {
   local i line any_mon=0
   printf '%sDaemons%s\n' "$C_BLD" "$C_RST"
   for i in "${!HOST_NAMES[@]}"; do
-    printf '  %s%s%s (%s)\n' "$C_BLD" "${HOST_NAMES[$i]}" "$C_RST" "${HOST_ADDRS[$i]}"
+    printf '  %s%s%s (%s%s)\n' "$C_BLD" "${HOST_NAMES[$i]}" "$C_RST" "${HOST_ADDRS[$i]}" "${HN_RACK[${HOST_NAMES[$i]}]:+, rack ${HN_RACK[${HOST_NAMES[$i]}]}}"
     if ! node_run "$i" ps >"$TMPD/ps.$i" 2>&1; then
       printf '    %sunreachable%s: %s\n' "$C_RED" "$C_RST" "$(tail -n 1 "$TMPD/ps.$i")"
       continue
@@ -651,8 +673,8 @@ status_json_multi() {
       done <"$TMPD/ps.$i"
     fi
     all+=${all:+${d:+,}}$d
-    hosts+=${hosts:+,}$(printf '{"name":%s,"addr":%s,"reachable":%s,"mon":%s,"mgr":%s,"osd":%s,"rgw":%s,"daemons":[%s]%s}' \
-      "$(json_str "$n")" "$(json_str "${HOST_ADDRS[$i]}")" "$reach" "${HN_MON[$n]}" "${HN_MGR[$n]}" "${HN_OSD[$n]}" "${HN_RGW[$n]}" "$d" \
+    hosts+=${hosts:+,}$(printf '{"name":%s,"addr":%s,"rack":%s,"reachable":%s,"mon":%s,"mgr":%s,"osd":%s,"rgw":%s,"daemons":[%s]%s}' \
+      "$(json_str "$n")" "$(json_str "${HOST_ADDRS[$i]}")" "$(json_str_or_null "${HN_RACK[$n]:-}")" "$reach" "${HN_MON[$n]}" "${HN_MGR[$n]}" "${HN_OSD[$n]}" "${HN_RGW[$n]}" "$d" \
       "$( [[ $reach == true ]] || printf ',"error":%s' "$(json_str "$(tail -n 1 "$TMPD/ps.$i")")")")
   done
   cj=$(mon_run ceph status -f json 2>/dev/null </dev/null) || cj=''
@@ -729,6 +751,14 @@ cmd_ceph_multi() {
   mon_run ceph "$@"
 }
 
+# rados on the first MON host only: unlike a ceph query, a rados command
+# may write (put, rm) or read stdin, so it is never run a second time.
+cmd_rados_multi() {
+  multi_setup
+  require_cluster
+  node_run "$M0" rados "$@"
+}
+
 cmd_wait_multi() {
   multi_setup
   require_cluster
@@ -772,11 +802,11 @@ cmd_remove_host() {
   # (Replicated pools only: erasure-coded ones are checked below.)
   cur=$(mon_run ceph osd pool ls detail 2>/dev/null </dev/null |
     awk '$1 == "pool" && $4 == "replicated" {for (i = 5; i < NF; i++) if ($i == "size") print $(i + 1)}' | sort -n | sed -n '$p' || true)
-  if ((${#ids[@]})) && [[ -n $cur ]] && ((cur > OSD_HOSTS)); then
+  if ((${#ids[@]})) && [[ -n $cur ]] && ((cur > POOL_DOMAINS)); then
     if [[ $C_pool_size == auto ]]; then
       want=$(pool_size)
     elif [[ $FORCE != 1 ]]; then
-      usage_err "Pools keep $cur copies on different hosts, but only $OSD_HOSTS hosts with OSDs would remain." \
+      usage_err "Pools keep $cur copies on different ${FAILURE_DOMAIN}s, but only $POOL_DOMAINS ${FAILURE_DOMAIN}s with OSDs would remain." \
         "add a host first, lower pool_size, or FORCE=1 to remove $target anyway (data then stays degraded)"
     fi
   fi
@@ -785,10 +815,11 @@ cmd_remove_host() {
   if ((${#ids[@]})); then
     local ecp n km d short=()
     while read -r n km d; do
-      [[ -n $n && $d == host ]] && ((km > OSD_HOSTS)) && short+=("$n (k+m = $km)")
+      [[ -n $n && $d == host ]] && ((km > OSD_HOSTS)) && short+=("$n (k+m = $km per host)")
+      [[ -n $n && $d == rack ]] && ((km > RACKS)) && short+=("$n (k+m = $km per rack)")
     done < <(mon_run ceph-ec-pools 2>/dev/null </dev/null || true)
     if ((${#short[@]})) && [[ $FORCE != 1 ]]; then
-      usage_err "Erasure-coded pools need more hosts with OSDs than the $OSD_HOSTS that would remain: ${short[*]}." \
+      usage_err "Erasure-coded pools need more places than would remain ($OSD_HOSTS hosts, $RACKS racks with OSDs): ${short[*]}." \
         "add a host first, or FORCE=1 to remove $target anyway (those pools then stay degraded)"
     fi
   fi
@@ -802,7 +833,7 @@ cmd_remove_host() {
     [[ -t 0 ]] || usage_err "remove-host needs confirmation, but there is no terminal to ask on." "$0 remove-host $target --yes"
     echo "This removes $target ($taddr) from the cluster:"
     ((${#ids[@]})) && echo "  - moves the data off its OSDs ($(printf 'osd.%s ' "${ids[@]}" | sed 's/ $//')) to the other hosts, then deletes them"
-    [[ -n $want ]] && echo "  - lowers pools from $cur to $want copies first (pool_size auto, $OSD_HOSTS OSD hosts remain)"
+    [[ -n $want ]] && echo "  - lowers pools from $cur to $want copies first (pool_size auto, $POOL_DOMAINS ${FAILURE_DOMAIN}s with OSDs remain)"
     ((${#daemons[@]})) && echo "  - removes ${daemons[*]}"
     echo "  - deletes its localceph containers and data${dev:+, and ERASES $dev}"
     read -r -p "Type 'yes' to continue: " a
@@ -865,6 +896,8 @@ cmd_remove_host() {
       mon_run ceph osd purge "$id" --yes-i-really-mean-it >>"$LOG" 2>&1 </dev/null || die "Could not delete osd.$id." "see $LOG"
     done
     mon_run ceph osd crush rm "$target" >>"$LOG" 2>&1 </dev/null || true
+    # Its rack, if it was the last host there (Ceph refuses a non-empty one).
+    [[ -n ${HN_RACK[$target]:-} ]] && { mon_run ceph osd crush rm "${HN_RACK[$target]}" >>"$LOG" 2>&1 </dev/null || true; }
     ((tg)) && { mon_run ceph auth del "mgr.$target" >>"$LOG" 2>&1 </dev/null || true; }
     for ((id = 0; id < tr; id++)); do mon_run ceph auth del "client.rgw.$target.$id" >>"$LOG" 2>&1 </dev/null || true; done
     step_ok "$(printf 'osd.%s ' "${ids[@]}")${daemons[*]}"
