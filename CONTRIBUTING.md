@@ -85,7 +85,9 @@ in, then work on `http://localhost:5173`.
 ## Testing your change
 
 Tests in `tests/` need no cluster or container runtime: run them all with
-`bash tests/run.sh`, or one file with `bash tests/<file>.sh`. They load the
+`bash tests/run.sh`, or one file with `bash tests/<file>.sh`. GitHub Actions
+runs them on every pull request (`.github/workflows/tests.yml`), with
+openssl, python3 and haproxy installed so that no test is skipped. They load the
 script's functions without running a command, and cover settings, options,
 config files, host lists, the generated `ceph.conf`, redaction, erasure-coded
 pools, S3 over TLS and the balancer, and buckets. Ceph, S3 and containers
