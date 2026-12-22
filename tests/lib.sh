@@ -8,7 +8,7 @@
 set -uo pipefail
 
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
-SCRIPT=${LOCALCEPH_SH:-$HERE/../localceph.sh}   # another copy, e.g. to check a test fails
+SCRIPT=${LOCALCEPH_SH:-$HERE/../localceph.sh}   # another copy (next to its lib/), e.g. to check a test fails
 TMP=$(mktemp -d)
 cleanup() { rm -rf "$TMP"; }
 trap cleanup EXIT
